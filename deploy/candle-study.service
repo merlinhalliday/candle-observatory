@@ -1,0 +1,18 @@
+[Unit]
+Description=Refresh resolved markets and public account observations
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=observatory
+WorkingDirectory=/opt/observatory/study
+Environment=OBS_DB=/var/lib/observatory/study.sqlite
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/observatory/env/bin/python collect.py
+Nice=10
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/observatory

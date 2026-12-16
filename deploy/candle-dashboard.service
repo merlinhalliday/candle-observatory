@@ -4,10 +4,10 @@ After=network-online.target
 
 [Service]
 User=observatory
-WorkingDirectory=/opt/observatory
-Environment=OBS_DB=/var/lib/observatory/history.sqlite
+WorkingDirectory=/opt/observatory/study
+Environment=OBS_DB=/var/lib/observatory/study.sqlite
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/observatory/env/bin/gunicorn app:server --bind 127.0.0.1:8130 --workers 2 --threads 3
+ExecStart=/opt/observatory/env/bin/gunicorn app:server --bind 127.0.0.1:8130 --workers 1 --threads 4 --timeout 90
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

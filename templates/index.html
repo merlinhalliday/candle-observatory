@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Candle Observatory · First entries</title>
+<link rel="stylesheet" href="assets/site.css?v=3">
+<script defer src="plotly.js"></script>
+<script defer src="assets/explore.js?v=3"></script>
+</head>
+<body>
+<main>
+<header><h1>Candle Observatory</h1><div><button id="example">ETH study</button> <button id="refresh">↻ Latest</button></div></header>
+<div id="stamp" role="status">Reading completed markets…</div>
+<div class="filters">
+<label>Asset<select id="symbol">{% for symbol in symbols %}<option>{{ symbol }}</option>{% endfor %}</select></label>
+<label>Window<select id="hours"><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
+<label>Min. markets<select id="minimum"><option>1</option><option>5</option><option selected>25</option><option>100</option></select></label>
+<label>Rank by<select id="order"><option value="score">Net score</option><option value="early">First half</option><option value="rate">Win rate</option><option value="count">Activity</option><option value="mean">Score / entry</option></select></label>
+</div>
+<label class="check"><input type="checkbox" id="single"> Exclude markets where the account bought both sides</label>
+<div class="line"><strong id="ranked">Accounts</strong><div><button id="prev" aria-label="Previous page">‹</button> <span id="page"></span> <button id="next" aria-label="Next page">›</button></div></div>
+<p id="cohort" hidden></p>
+<div class="scroll"><table>
+<thead><tr><th>Account</th><th>Markets</th><th>Wins</th><th>Entry</th><th id="scoreTitle">Net score</th></tr></thead>
+<tbody id="rows"></tbody>
+</table></div>
+<p>Choose an account. Score assumes one share per market held to settlement, before fees. Actual returns are unknown.</p>
+<section id="detail" hidden>
+<div class="line"><strong id="who"></strong><span id="sample"></span></div>
+<div id="metrics"></div>
+<div id="split"></div>
+<div id="chart" aria-label="Running score over completed markets"></div>
+<div class="line"><strong>Inspect a market</strong><select aria-label="Market start UTC" id="round"></select></div>
+<div id="result"></div>
+<div class="scroll"><table><thead><tr><th>UTC</th><th>Up</th><th>Down</th><th>USD open</th><th>USD close</th></tr></thead><tbody id="minutes"></tbody></table></div>
+<p id="bar"></p>
+</section>
+<footer>Polymarket minute prices · Coinbase USD candles · UTC<br>Each account is a hash of a public address. Small samples can top the table by chance.</footer>
+</main>
+</body>
+</html>

@@ -1,33 +1,49 @@
 # Candle Observatory
 
-[Live dashboard](https://merlindigital.net/observatory/) · [Field notes](https://merlindigital.net/projects/runner)
+[Explorer](https://merlindigital.net/observatory/) · [ETH case study](https://merlindigital.net/projects/runner)
 
-A read-only study of BTC, ETH, SOL, XRP, DOGE, BNB and HYPE five-minute markets. Three small processes share a SQLite database. The website embeds the dashboard. Its release cycle is independent so a blog edit leaves the collectors running.
+A historical study of first purchases in five-minute BTC, ETH, SOL, XRP, DOGE, BNB and HYPE markets. The dashboard stays on the chosen results without polling. Use Latest to fetch the latest available window.
 
 ## Run locally
 
-Use Python 3.12 and the same working directory for each process. No exchange credentials are needed.
+Python 3.12, no exchange credentials. From the project directory:
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt pytest
 python -m pytest -q
-python collect.py
+python collect.py 1
+gunicorn -b 127.0.0.1:8130 app:server
 ```
 
-In two more terminals using that environment run `python scores.py` and `gunicorn -b 127.0.0.1:8130 app:server`. Open http://127.0.0.1:8130/observatory/. Optionally run `python scores.py 60` once to reconcile the previous 60 windows. A backfill supplies public account records only. The example button selects 15 December 2026 at 23:25 UTC and needs the original archive to show observations.
+Open http://127.0.0.1:8130/observatory/ and lower the minimum to five markets for an hour of data. The numeric argument is the number of hours to check. The default is 24. New installations need their own data. For the original study, run this once from Python with the same OBS_DB as the server:
 
-## Reading the data
+```python
+from collect import update
+update("ETH", 1797344700, 1797431100)
+```
 
-* [Coinbase level2_batch](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels) and [Polymarket market streams](https://docs.polymarket.com/market-data/realtime-data) provide snapshots and absolute size updates. Zero removes a price. Each second we sample up to five levels per side in price priority. Timestamps use the collector clock. Disconnects, crossed books and updates older than 15 seconds leave gaps. Quiet markets can also hit that cutoff.
-* `store.history(db, "BTC", start, end)` reads a half-open UTC epoch interval across raw rows and Zstandard blocks. Each second maps to [Coinbase, Up, Down]. Each available book contains [bids, asks] with [price, size] pairs. Coinbase sizes are in base units, Polymarket in shares. The plotted midpoint needs both sides. The Up scale expresses cents per dollar.
-* [Public activity](https://docs.polymarket.com/api-reference/feeds/list-trades) for each condition is filtered to the five minutes **before** opening. For each account compare the positive part of net Up and net Down volume. Ties abstain. IDs are SHA-256 digests of lowercase public addresses, shortened for display. Hashes are linkable pseudonyms.
-* The live panel polls the next candle. It freezes the last available eligible tally before opening. Eligibility uses 25 or more resolved ballots and at least 55% correct for that asset. Two or more must agree unanimously. Refreshing a page after the fact cannot create a missing reading.
-* Once the window ends we fetch the pre-open interval again to allow for reporting delays. Final counts can differ from the earlier poll. Only a closed Gamma market with explicit 1/0 prices scores, once per account and candle. Late reports, correlated accounts, small samples and selection bias limit interpretation. The leaderboard always reflects the latest cumulative record.
+## Data flow
 
-## VPS
+1. Fetch completed [Coinbase OHLCV candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) at 60 and 300 seconds. Each five-minute market is identified by symbol and UTC opening time.
+2. Wait ten minutes after close. Accept only closed Gamma markets with explicit 1/0 prices. Read both Polymarket token histories at 60 seconds. Leave gaps as NULL. Resolution ticks are excluded from the price series.
+3. Page through [public activity](https://docs.polymarket.com/api-reference/feeds/list-trades) with both maker and taker records. Filter to purchases timestamped from the open up to, but excluding, the close. Combine purchases in the same first second by share quantity. Omit accounts buying both outcomes during that first second because the order is ambiguous.
+4. Store one observation per account and market, including seconds since opening, first price, side and whether it bought both sides during the window. Only a truncated hash of the public address is stored. This pseudonym is linkable. Raw activity and profile information are discarded.
+5. Save observations and outcome together. A failed page leaves the market eligible for retry. Each scheduled run checks the last 24 hours for missing windows. Already committed records are immutable. Late corrections and reports after import are not incorporated. Use a longer lookback after extended outages.
 
-Create a dedicated system user `observatory` with writable state in `/var/lib/observatory`. Copy the reviewed sources and assets to `/opt/observatory` as root with readable directories and install the dependencies in `/opt/observatory/env`. The service files in deploy/ set OBS_DB. Install in /etc/systemd/system, reload systemd and enable candle-books, candle-scores and candle-dashboard. Proxy /observatory/* unchanged to 127.0.0.1:8130.
+## Interpreting the table
 
-Check /observatory/health for sample and poll freshness. Inspect journalctl for feed errors and check individual books for gaps. Monitor disk usage and copy consistent SQLite backups off-host using the SQLite backup API. History has no automatic expiry. The sampler stops below 8 GiB free. A single VPS is a single point of failure.
+One hypothetical share held to settlement scores 1 minus entry price if correct, otherwise minus entry price. Fees, sizing, pre-existing positions and subsequent activity are outside the calculation. Scores cannot establish account earnings or intent. The two-sided filter uses information from the entire market.
+
+Coverage divides qualifying observations by the number of available settled markets. Daily activity uses elapsed days including inactivity, starting at the first available market. A partial day alone is too short for this metric. Win rate and mean price weight each market equally.
+
+First half applies the minimum and ranks using the earlier half of the selected window only. The original ten accounts remain in the comparison even if they disappear. The ETH study selects the day beginning 2026-12-15 14:25 UTC. Only a full archive can reproduce it. Many accounts share the same market outcome, so the observations are correlated.
+
+## Operations
+
+Flask reads SQLite in read-only mode. The dashboard uses Plotly.js from the installed Python package. Only the scheduled collector writes. The original per-second archive has a different schema and should be kept separately.
+
+On the VPS, source lives at /opt/observatory/study, the Python environment at /opt/observatory/env and state at /var/lib/observatory/study.sqlite. Use the observatory system account and install the units under deploy/ into /etc/systemd/system. After daemon-reload, start candle-study.service for the initial import and enable candle-study.timer and candle-dashboard.service with --now. Retire candle-books and candle-scores before switching. Proxy /observatory/* unchanged to localhost port 8130.
+
+The timer runs every five minutes. /observatory/health checks that every asset has a resolved market in the last hour. Use journalctl -u candle-study to check failures. Monitor disk space and use SQLite's backup API for consistent snapshots. There is no expiry, and the collector stops at an 8 GiB free-space reserve.

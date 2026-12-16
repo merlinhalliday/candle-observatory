@@ -1,182 +1,131 @@
-"""Plotly Dash reader. All database connections are read-only."""
+"""A historical explorer. Each request uses the last completed market import."""
 from contextlib import closing
-from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from threading import Lock
 import time
+import sqlite3
 
-from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from flask import Flask, abort, jsonify, render_template, request, send_file
+import plotly
+from store import SYMBOLS, connect
 
-from scores import consensus
-from store import SYMBOLS, candle, connect, history
-
-app = Dash(__name__, url_base_pathname="/observatory/", title="Candle Observatory", update_title=None)
-server = app.server
-server.config["MAX_CONTENT_LENGTH"] = 256_000
+server = Flask(__name__, static_folder="assets", static_url_path="/observatory/assets")
+lock = Lock()
 
 
-def stamp(ts, fmt="%Y-%m-%d %H:%M"):
-    return datetime.fromtimestamp(ts, timezone.utc).strftime(fmt)
+@server.get("/observatory/")
+def home():
+    return render_template("index.html", symbols=SYMBOLS)
+
+
+@server.get("/observatory/plotly.js")
+def plotly_js():
+    path = Path(plotly.__file__).parent / "package_data/plotly.min.js"
+    return send_file(path, max_age=86400)
 
 
 @server.get("/observatory/health")
 def health():
     with closing(connect(True)) as db:
-        latest = dict(db.execute("SELECT symbol,max(ts) FROM samples GROUP BY symbol"))
-        observed = db.execute("SELECT max(observed) FROM rounds").fetchone()[0]
-    now = time.time()
-    ok = all(now - latest.get(s, 0) < 20 for s in SYMBOLS) and now - (observed or 0) < 120
-    return {"samples": latest, "consensus_poll": observed}, 200 if ok else 503
+        last = dict(db.execute("SELECT symbol,max(start) FROM markets GROUP BY symbol"))
+    ok = all(time.time() - last.get(s, 0) < 3600 for s in SYMBOLS)
+    return {"latest_resolved": last}, 200 if ok else 503
 
 
-def layout():
-    return html.Main([
-        html.Header([html.H2("Candle Observatory"), html.Span(id="status")]),
-        dcc.RadioItems(list(SYMBOLS), "BTC", id="asset", inline=True),
-        html.Div([
-            html.Button("‹ 5m", id="prev", title="Earlier candle"),
-            html.Button("5m ›", id="next", title="Later candle"),
-            dcc.Input(id="date", value=stamp(candle()), type="text", maxLength=20,
-                      placeholder="YYYY-MM-DD HH:MM"),
-            html.Button("Go UTC", id="go"), html.Button("Example", id="example", title="15 Dec 2026 · 23:25 UTC"), html.Button("● Live", id="live")
-        ], className="controls"),
-        html.Div(id="caption"),
-        dcc.Store(id="window"), dcc.Interval(id="tick", interval=5000),
-        dcc.Graph(id="chart", style={"height":"308px"}, config={"displayModeBar": False, "responsive": True}),
-        html.Div([html.Strong("Depth"), dcc.RadioItems(["Coinbase", "Up", "Down"], "Up",
-                  inline=True, id="source"), html.Button("Latest", id="reset")], className="controls"),
-        html.Div(id="depth"), dcc.Store(id="pin"),
-        html.Section([html.Div(id="vote"), html.Div(id="leaders")]),
-    ])
+def asset():
+    symbol = request.args.get("symbol", "BTC")
+    if symbol not in SYMBOLS:
+        abort(400)
+    return symbol
 
 
-app.layout = layout
-
-
-@app.callback(Output("window", "data"), Output("date", "value"), Output("tick", "disabled"),
-              Input("prev","n_clicks"), Input("next","n_clicks"), Input("live","n_clicks"),
-              Input("example","n_clicks"), Input("go","n_clicks"), Input("date","n_submit"), State("date","value"), State("window","data"))
-def navigate(prev, nxt, live, example, go, submit, value, window):
-    now = candle()
-    if ctx.triggered_id in ("go", "date"):
-        try:
-            date = datetime.strptime(value or "", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-            start = candle(date.timestamp())
-        except (ValueError, TypeError, OSError):
-            return no_update, "Use YYYY-MM-DD HH:MM", no_update
-    elif ctx.triggered_id == "example":
-        start = 1797377100
-    elif ctx.triggered_id in ("prev", "next"):
-        start = (window or now) + (300 if ctx.triggered_id == "next" else -300)
-    else:
-        start = now
-    start = min(now, max(start, 300))
-    return (start if start < now else None), stamp(start), start < now
-
-
-def price(book, side):
-    if book and book[side]:
-        return book[side][0][0]
-
-
-def chart(records, start):
-    times = list(range(start, start+300))
-    x = [stamp(t, "%H:%M:%S") for t in times]
-    usd, bid, ask = [], [], []
-    for ts in times:
-        coin, up, _ = records.get(ts, [None]*3)
-        b, a = price(coin, 0), price(coin, 1)
-        usd.append((b+a)/2 if b and a else None)
-        bid.append(price(up, 0))
-        ask.append(price(up, 1))
-    traces = []
-    for name, y, axis, colour in [("Coinbase · USD mid", usd, "y", "#70f5b6"),
-                                  ("Up bid", bid, "y2", "#9fabff"), ("Up ask", ask, "y2", "#ffbb79")]:
-        traces.append(dict(type="scatter", x=x, y=y, yaxis=axis, name=name, mode="lines",
-                           line=dict(color=colour, width=2, shape="hv"), connectgaps=False))
-    grid = dict(gridcolor="#292e43", fixedrange=True)
-    return dict(data=traces, layout=dict(
-        paper_bgcolor="#101225", plot_bgcolor="#101225", font=dict(color="#ced5f2", size=11),
-        margin=dict(t=55, l=67, r=14, b=28), legend=dict(orientation="h", y=1.18, font=dict(size=10)),
-        xaxis=dict(**grid, type="category", range=[0,299], tickvals=x[::60], ticktext=[s[:5] for s in x[::60]]),
-        yaxis=dict(**grid, domain=[.56,1], tickprefix="$", separatethousands=True),
-        yaxis2=dict(**grid, domain=[0,.45], range=[-.02,1.02], tickformat=".0%"),
-        hovermode="x unified", hoverlabel=dict(bgcolor="#101225", font_color="white")))
-
-
-def table(headers, rows):
-    return html.Table([html.Thead(html.Tr([html.Th(h) for h in headers])),
-                       html.Tbody([html.Tr([html.Td(c) for c in row]) for row in rows])])
-
-
-def panel(db, symbol, start, live):
-    row = db.execute("SELECT observed,up,down,winner FROM rounds WHERE symbol=? AND start=?",
-                     (symbol, start)).fetchone()
-    observed, up, down, winner = row or (None,)*4
-    counts = dict(db.execute("SELECT vote,count(*) FROM ballots WHERE symbol=? AND start=? GROUP BY vote",
-                             (symbol, start)))
-    return [html.Strong(("Next" if live else "Selected") + " · " + stamp(start, "%H:%M UTC")),
-            html.H3(consensus(up,down) if observed else "No reading"),
-            html.Div(f"Eligible ↑ {up}  ↓ {down}" if observed else "No pre-open sample"),
-            html.Div(f"{'All' if live or not winner else 'Final'} ↑ {counts.get('Up',0)}  ↓ {counts.get('Down',0)}" if row else "All · unavailable"),
-            html.P("Poll " + stamp(observed,"%H:%M:%S UTC") if observed else ""),
-            html.P("Outcome · " + (winner or "Pending") if row else ""),
-            html.Small("Consensus requires unanimity among 2+ qualifying accounts.")]
-
-
-def leaderboard(db, symbol):
-    rows = db.execute("""SELECT account,correct,total FROM scores WHERE symbol=?
-                       ORDER BY total>=25 DESC, CASE WHEN total>=25 THEN correct*1.0/total END DESC,
-                       total DESC, correct DESC, account LIMIT 6""", (symbol,))
-    data = [[a[:10], f"{n}/{t}", f"{n/t:.1%}", "yes" if t>=25 and n*100>=55*t else "–"] for a,n,t in rows]
-    return [html.Strong(symbol + " leaderboard · latest"),
-            table(["Account","Right","Rate","Eligible"], data) if data else html.P("Awaiting outcomes"),
-            html.Small("25+ votes and ≥55% correct qualify. Shorter records listed by sample size.")]
-
-
-@app.callback(Output("chart","figure"), Output("status","children"), Output("caption","children"),
-              Output("vote","children"), Output("leaders","children"), Input("asset","value"),
-              Input("window","data"), Input("tick","n_intervals"))
-def refresh(symbol, window, tick):
-    now = int(time.time())
-    if symbol not in SYMBOLS or (window is not None and (type(window) != int or not 0<=window<=now)):
-        return (no_update,)*5
-    start = candle(window if window is not None else now)
+@lru_cache(maxsize=10)
+def rankings(symbol, hours, single, revision):
+    # Cache one table across visitors. Page changes and sorting reuse these totals.
+    end, recorded, _ = revision
+    lower = end + 300 - hours*3600
     with closing(connect(True)) as db:
+        db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        records = history(db, symbol, start, start+300)
-        first = db.execute("SELECT min(start) FROM archive WHERE symbol=?", (symbol,)).fetchone()[0]
-        vote = panel(db, symbol, start+300 if window is None else start, window is None)
-        leaders = leaderboard(db, symbol)
-    status = "HISTORY" if window is not None else ("● LIVE" if records and now-max(records)<10 else "WAITING")
-    label = stamp(start) + " UTC · " + (f"{len(records)} samples" if records else "No book samples")
-    if first is not None:
-        label += " · archive from " + stamp(first)
-    return chart(records,start), status, label, vote, leaders
+        markets = db.execute("""SELECT count(*),min(start) FROM markets
+                            WHERE symbol=? AND start BETWEEN ? AND ? AND recorded<=?""",
+                            (symbol, lower, end, recorded)).fetchone()
+        rows = db.execute("""SELECT account, count(*) AS n, sum(side=winner) AS wins,
+                          avg(price) AS price, avg(elapsed) AS elapsed, sum(both) AS both,
+                          sum((side=winner)-price) AS score,
+                          sum(start<?) AS early_n,
+                          sum(CASE WHEN start<? THEN (side=winner)-price ELSE 0 END) AS early
+                          FROM entries JOIN markets USING(symbol,start)
+                          WHERE symbol=? AND start BETWEEN ? AND ? AND recorded<=? AND both<=?
+                          GROUP BY account""", (lower+hours*1800,lower+hours*1800,symbol,lower,end,recorded,0 if single else 1))
+        return markets[0], markets[1], [dict(row) for row in rows]
 
 
-@app.callback(Output("depth","children"), Output("pin","data"), Input("chart","clickData"), Input("source","value"),
-              Input("reset","n_clicks"), Input("asset","value"), Input("window","data"), Input("tick","n_intervals"),
-              State("pin","data"))
-def depth(click, source, reset, symbol, window, tick, pinned):
-    now = int(time.time())
-    if symbol not in SYMBOLS or (window is not None and (type(window) != int or not 0<=window<=now)):
-        return no_update, no_update
-    start = candle(window if window is not None else now)
-    if ctx.triggered_id == "chart" and click:
-        pinned = str(start + int(click["points"][0]["pointNumber"]))
-    if ctx.triggered_id in ("reset", "asset", "window") or (pinned and candle(int(pinned)) != start):
-        pinned = None
-    end = int(pinned)+1 if pinned else min(start+300, now+1)
+@server.get("/observatory/board")
+def board():
+    symbol = asset()
+    hours = request.args.get("hours",24,type=int)
+    limit = request.args.get("minimum",25,type=int)
+    single = request.args.get("single") == "1"
+    order = request.args.get("order","score")
+    page = max(0,request.args.get("page",0,type=int))
+    if hours not in (6,24,168,720) or limit not in (1,5,25,100):
+        abort(400)
+    keys = {"score": lambda r:r["score"], "rate":lambda r:r["wins"]/r["n"],
+            "early":lambda r:r["early"], "count":lambda r:r["n"], "mean":lambda r:r["score"]/r["n"]}
+    if order not in keys:
+        abort(400)
     with closing(connect(True)) as db:
-        db.execute("BEGIN")
-        records = history(db,symbol,max(start,end-(1 if pinned else 8)),end)
-    if not records:
-        return "No snapshot", pinned
-    ts = max(records)
-    book = records[ts][{"Coinbase":0,"Up":1,"Down":2}[source]]
-    hint = stamp(ts,"%H:%M:%S UTC") + (" · pinned" if pinned else " · click chart to inspect a second")
-    if not book:
-        return hint + " · feed gap", pinned
-    def level(side,i):
-        return [f"{v:,.8f}".rstrip("0").rstrip(".") for v in side[i]] if len(side)>i else ["–","–"]
-    rows = [level(book[0],i)+level(book[1],i) for i in range(5)]
-    return [html.Small(hint), table(["Bid $","Size","Ask $","Size"],rows)], pinned
+        cutoff = 1797344700+86400 if request.args.get("example")=="1" else int(time.time())
+        revision = db.execute("""SELECT max(start),max(recorded),count(*) FROM markets
+                                WHERE symbol=? AND start<?""", (symbol,cutoff)).fetchone()
+    end, recorded, _ = revision
+    if end is None:
+        return jsonify(rows=[], total=0, markets=0)
+    with lock:
+        markets, first, accounts = rankings(symbol,hours,single,revision)
+    sample = "early_n" if order=="early" else "n"
+    ranked = [r for r in accounts if r[sample] >= limit]
+    ranked.sort(key=lambda r:(-keys[order](r), -r[sample], r["account"]))
+    top = ranked[:10]
+    return jsonify(rows=ranked[page*6:page*6+6], total=len(ranked), markets=markets,
+                   first=first, end=end+300, split=end+300-hours*1800, recorded=recorded, accounts=len(accounts),
+                   early=sum(r["early"] for r in top), late=sum(r["score"]-r["early"] for r in top),
+                   positive=sum(r["score"]>r["early"] for r in top))
+
+
+@server.get("/observatory/account")
+def account():
+    symbol = asset()
+    key = request.args.get("id","")
+    lower = request.args.get("first",0,type=int)
+    end = request.args.get("end",0,type=int)
+    recorded = request.args.get("recorded",0,type=int)
+    single = request.args.get("single") == "1"
+    if not (len(key)==16 and 0 < lower < end <= time.time() and end-lower<=30*86400
+            and 0 < recorded <= time.time()+60):
+        abort(400)
+    with closing(connect(True)) as db:
+        rows = db.execute("""SELECT start,side,price,elapsed,winner,both
+                          FROM entries JOIN markets USING(symbol,start)
+                          WHERE symbol=? AND account=? AND start>=? AND start<?
+                          AND recorded<=? AND both<=? ORDER BY start""",
+                          (symbol,key,lower,end,recorded,0 if single else 1))
+        return jsonify(rows.fetchall())
+
+
+@server.get("/observatory/market")
+def market():
+    symbol = asset()
+    start = request.args.get("start",0,type=int)
+    if not 0 < start < time.time():
+        abort(400)
+    with closing(connect(True)) as db:
+        rows = db.execute("""SELECT p.ts,p.up,p.down,c.open,c.close FROM prices p
+                          LEFT JOIN candles c ON c.symbol=p.symbol AND c.ts=p.ts AND c.seconds=60
+                          WHERE p.symbol=? AND p.ts>=? AND p.ts<? ORDER BY p.ts""",
+                          (symbol,start,start+300)).fetchall()
+        bar = db.execute("""SELECT open,high,low,close,volume FROM candles
+                           WHERE symbol=? AND seconds=300 AND ts=?""", (symbol,start)).fetchone()
+        return jsonify(minutes=rows, candle=bar)

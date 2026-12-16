@@ -1,67 +1,79 @@
-import json
-import time
-
 import pytest
 
+import app
+import collect
 import store
-from collect import Book, pack
-from scores import consensus, record, resolve, votes
 
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "DB", tmp_path / "test.sqlite")
+    monkeypatch.setattr(store,"DB",tmp_path/"study.sqlite")
+    app.rankings.cache_clear()
     db = store.connect()
     yield db
     db.close()
 
 
-def test_depth():
-    book = Book()
-    assert book.snapshot(time.time()) is None
-    book.reset({"bids":[[1, 3],[2, 5]], "asks":[[4,7]]})
-    book.change("buy", 2, 0)
-    assert book.snapshot(time.time()) == [[(1,3)],[(4,7)]]
-    book.change("BUY", 5, 1)
-    assert book.snapshot(time.time()) is None
-    book.reset({"bids":[], "asks":[{"price":"0.8","size":"6"}]})
-    assert book.snapshot(time.time()+16) is None
-    state = {"coinbase":{}, "BTC":(300, {"Up":book})}
-    assert json.loads(pack(state, "BTC", 600)) == [None]*3
+def fill(t, side, price, size=1):
+    return dict(timestamp=t, outcome=side, price=price, size=size, proxy_wallet="Example")
 
 
-def test_history_survives_compression(db):
-    db.executemany("INSERT INTO samples VALUES ('BTC',?,?)", [(599,"[1]"),(600,"[2]")])
-    store.compress(db,600)
-    assert store.history(db,"BTC",599,601) == {599:[1],600:[2]}
-    assert store.history(db,"BTC",600,601) == {600:[2]}
+def test_earliest_buy_weighted_and_two_sided():
+    rows = [fill(400,"Down",.4),fill(310,"Up",.4),fill(310,"Up",.8,3)]
+    account, seconds, side, price, both = next(collect.first_entries(rows,300))
+    assert len(account)==16 and "Example" not in account
+    assert (seconds,side,both)==(10,"Up",1)
+    assert price == pytest.approx(.7)
+    assert list(collect.first_entries(rows+[fill(310,"Down",.6)],300)) == []
 
 
-def test_ballots():
-    rows = [dict(proxy_wallet="a",side=s,outcome=o,size=n)
-            for s,o,n in [("BUY","Up",5),("SELL","Up",3),("BUY","Down",3)]]
-    assert list(votes(rows).values()) == ["Down"]
-    assert not votes(rows + [dict(proxy_wallet="a",side="SELL",outcome="Down",size=1)])
-    assert not votes(rows[1:2])
+def test_window_and_cursor(monkeypatch):
+    def page(session,url,**params):
+        times = [600,599] if "cursor" not in params else [300,299]
+        rows = [dict(timestamp=t,condition_id="abc",side="BUY") for t in times]
+        rows.append(dict(timestamp=310,condition_id="abc",side="SELL"))
+        return {"data":rows, "pagination":{"next_cursor":"two"}}
+    monkeypatch.setattr(collect,"fetch",page)
+    assert [r["timestamp"] for r in collect.purchases(None,"abc",300)] == [599,300]
 
 
-def test_reading_is_frozen_and_scored_once(db):
-    start = store.candle()+300
-    db.executemany("INSERT INTO scores VALUES ('BTC',?,?,?)",
-                   [("a",22,40), ("b",14,25), ("c",24,24), ("d",13,25)])
-    record(db,"BTC",start,{"a":"Up","b":"Up","c":"Down","d":"Down"},True)
-    record(db,"BTC",start,{"a":"Down"},False)
-    assert db.execute("SELECT up,down FROM rounds").fetchone() == (2,0)
-    resolve(db,"BTC",start,None)
-    resolve(db,"BTC",start,"Down")
-    resolve(db,"BTC",start,"Down")
-    assert db.execute("SELECT correct,total FROM scores WHERE account='a'").fetchone() == (23,41)
-    assert consensus(2,0) == "Up"
-    assert consensus(3,1) == "Split"
-    assert consensus(0,1) == "Too few votes"
+def test_settlement_once(db,monkeypatch):
+    monkeypatch.setattr(collect,"outcome",lambda *a:None)
+    collect.save_market(None,db,"ETH",300)
+    assert not db.execute("SELECT * FROM markets").fetchall()
+    monkeypatch.setattr(collect,"outcome",lambda *a:("abc",{"Up":"a","Down":"b"},"Up"))
+    monkeypatch.setattr(collect,"minute_prices",lambda *a:{300:.5})
+    monkeypatch.setattr(collect,"purchases",lambda *a:[fill(350,"Up",.8)])
+    for _ in range(2):
+        collect.save_market(None,db,"ETH",300)
+    assert db.execute("SELECT count(*) FROM entries").fetchone()==(1,)
+    assert db.execute("SELECT count(*),count(up) FROM prices").fetchone()==(5,1)
 
 
-def test_dashboard(db):
-    from app import server, refresh
-    assert server.test_client().get("/observatory/").status_code == 200
-    assert refresh("BTC",None,1)[1] == "WAITING"
+def test_cohort_and_filter(db):
+    start = 1797344700
+    a,b = "a"*16,"b"*16
+    with db:
+        for i in range(288):
+            t=start+i*300
+            db.execute("INSERT INTO markets VALUES ('ETH',?,'Up',?)",(t,t+600))
+            if i < 25:
+                db.execute("INSERT INTO entries VALUES ('ETH',?,?,1,'Up',.8,1)",(t,a))
+            if i >= 144:
+                db.execute("INSERT INTO entries VALUES ('ETH',?,?,1,'Up',.1,0)",(t,b))
+    client=app.server.test_client()
+    url="/observatory/board?symbol=ETH&example=1"
+    assert client.get(url).json["rows"][0]["account"]==b
+    study=client.get(url+"&order=early").json
+    assert study["total"]==1 and study["rows"][0]["account"]==a
+    assert study["early"]==pytest.approx(5) and study["late"]==0
+    assert client.get(url+"&order=early&single=1").json["total"]==0
+    assert client.get("/observatory/board?hours=999").status_code==400
+    assert client.get("/observatory/").status_code==200
+
+
+def test_price_ticks(monkeypatch):
+    ticks=[dict(timestamp=300,resolution_seconds=60,price=.6),
+           dict(timestamp=301,resolution_seconds=0,price=1)]
+    monkeypatch.setattr(collect,"fetch",lambda *a,**k:{"data":ticks})
+    assert collect.minute_prices(None,"token",300)=={300:.6}
