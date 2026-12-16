@@ -16,7 +16,8 @@ def connect(readonly=False):
     if readonly:
         return sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True, timeout=15)
     db = sqlite3.connect(DB, timeout=15)
-    db.execute("PRAGMA journal_mode=WAL")
+    # A read-only dashboard cannot recreate WAL sidecars between scheduled imports.
+    db.execute("PRAGMA journal_mode=DELETE")
     db.executescript("""
         CREATE TABLE IF NOT EXISTS markets (
           symbol TEXT, start INTEGER, winner TEXT, recorded INTEGER,

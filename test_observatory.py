@@ -77,3 +77,15 @@ def test_price_ticks(monkeypatch):
            dict(timestamp=301,resolution_seconds=0,price=1)]
     monkeypatch.setattr(collect,"fetch",lambda *a,**k:{"data":ticks})
     assert collect.minute_prices(None,"token",300)=={300:.6}
+
+def test_dashboard_between_imports(db):
+    # The web service mounts the database directory read-only.
+    assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    with db:
+        db.execute("INSERT INTO markets VALUES ('BTC',300,'Up',900)")
+    db.close()
+    reader = store.connect(readonly=True)
+    assert reader.execute("SELECT winner FROM markets").fetchone()==("Up",)
+    with pytest.raises(store.sqlite3.OperationalError):
+        reader.execute("DELETE FROM markets")
+    reader.close()
