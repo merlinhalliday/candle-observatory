@@ -16,6 +16,15 @@ COINBASE = "https://api.exchange.coinbase.com/products/"
 
 
 def fetch(session, url, **params):
+    # One quick retry for dropped connections. The next timer handles longer outages.
+    try:
+        response = session.get(url, params=params, timeout=15)
+        if response.status_code not in (502, 503, 504):
+            response.raise_for_status()
+            return response.json()
+    except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+        pass
+    time.sleep(1)
     response = session.get(url, params=params, timeout=15)
     response.raise_for_status()
     return response.json()
@@ -51,10 +60,13 @@ def purchases(session, condition, start):
                 raise ValueError("Unexpected condition")
             if row["side"] == "BUY" and start <= row["timestamp"] < start+300:
                 yield row
-        cursor = page["pagination"]["next_cursor"]
-        if not cursor or any(row["timestamp"] < start for row in page["data"]):
+        if any(row["timestamp"] < start for row in page["data"]):
             return
-        if cursor == params.get("cursor"):
+        pagination = page["pagination"]
+        cursor = pagination["next_cursor"]
+        if not cursor and not pagination.get("has_more"):
+            return
+        if not cursor or cursor == params.get("cursor"):
             break
         params["cursor"] = cursor
     raise ValueError("Incomplete activity history")
@@ -124,6 +136,10 @@ def save_market(session, db, symbol, start):
 
 def update(symbol, lower, end):
     db = connect()
+    # Resume at the last saved market even after downtime exceeds the normal lookback.
+    latest, = db.execute("SELECT max(start) FROM markets WHERE symbol=?", (symbol,)).fetchone()
+    if latest is not None and latest < lower:
+        lower = latest
     with requests.Session() as session:
         try:
             coinbase(session, db, symbol, lower, end)

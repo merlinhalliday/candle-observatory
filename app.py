@@ -48,7 +48,9 @@ def rankings(symbol, hours, single, revision):
     with closing(connect(True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        markets = db.execute("""SELECT count(*),min(start) FROM markets
+        markets = db.execute("""SELECT count(*),min(start),sum(EXISTS (
+                                SELECT 1 FROM entries e WHERE e.symbol=m.symbol AND e.start=m.start
+                            )) FROM markets m
                             WHERE symbol=? AND start BETWEEN ? AND ? AND recorded<=?""",
                             (symbol, lower, end, recorded)).fetchone()
         rows = db.execute("""SELECT account, count(*) AS n, sum(side=winner) AS wins,
@@ -59,7 +61,7 @@ def rankings(symbol, hours, single, revision):
                           FROM entries JOIN markets USING(symbol,start)
                           WHERE symbol=? AND start BETWEEN ? AND ? AND recorded<=? AND both<=?
                           GROUP BY account""", (lower+hours*1800,lower+hours*1800,symbol,lower,end,recorded,0 if single else 1))
-        return markets[0], markets[1], [dict(row) for row in rows]
+        return markets[0], markets[1], markets[2], [dict(row) for row in rows]
 
 
 @server.get("/observatory/board")
@@ -84,12 +86,12 @@ def board():
     if end is None:
         return jsonify(rows=[], total=0, markets=0)
     with lock:
-        markets, first, accounts = rankings(symbol,hours,single,revision)
+        markets, first, observed, accounts = rankings(symbol,hours,single,revision)
     sample = "early_n" if order=="early" else "n"
     ranked = [r for r in accounts if r[sample] >= limit]
     ranked.sort(key=lambda r:(-keys[order](r), -r[sample], r["account"]))
     top = ranked[:10]
-    return jsonify(rows=ranked[page*6:page*6+6], total=len(ranked), markets=markets,
+    return jsonify(rows=ranked[page*6:page*6+6], total=len(ranked), markets=markets, observed=observed,
                    first=first, end=end+300, split=end+300-hours*1800, recorded=recorded, accounts=len(accounts),
                    early=sum(r["early"] for r in top), late=sum(r["score"]-r["early"] for r in top),
                    positive=sum(r["score"]>r["early"] for r in top))

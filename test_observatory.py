@@ -65,6 +65,7 @@ def test_cohort_and_filter(db):
     url="/observatory/board?symbol=ETH&example=1"
     assert client.get(url).json["rows"][0]["account"]==b
     study=client.get(url+"&order=early").json
+    assert (study["markets"],study["observed"]) == (288,169)
     assert study["total"]==1 and study["rows"][0]["account"]==a
     assert study["early"]==pytest.approx(5) and study["late"]==0
     assert client.get(url+"&order=early&single=1").json["total"]==0
@@ -89,3 +90,21 @@ def test_dashboard_between_imports(db):
     with pytest.raises(store.sqlite3.OperationalError):
         reader.execute("DELETE FROM markets")
     reader.close()
+
+
+def test_connection_reset_retries_once(monkeypatch):
+    from unittest.mock import Mock
+    session = Mock()
+    response = Mock(status_code=200)
+    response.json.return_value = {"ok": True}
+    session.get.side_effect = [collect.requests.ConnectionError(), response]
+    monkeypatch.setattr(collect.time, "sleep", lambda delay: None)
+    assert collect.fetch(session, "https://example.org") == {"ok": True}
+    assert session.get.call_count == 2
+
+
+def test_incomplete_page_is_not_a_finished_market(monkeypatch):
+    page = {"data":[], "pagination":{"has_more": True, "next_cursor":None}}
+    monkeypatch.setattr(collect,"fetch",lambda *a,**k:page)
+    with pytest.raises(ValueError,match="Incomplete"):
+        list(collect.purchases(None,"abc",300))

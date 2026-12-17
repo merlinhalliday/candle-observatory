@@ -30,7 +30,7 @@ update("ETH", 1797344700, 1797431100)
 2. Wait ten minutes after close. Accept only closed Gamma markets with explicit 1/0 prices. Read both Polymarket token histories at 60 seconds. Leave gaps as NULL. Resolution ticks are excluded from the price series.
 3. Page through [public activity](https://docs.polymarket.com/api-reference/feeds/list-trades) with both maker and taker records. Filter to purchases timestamped from the open up to, but excluding, the close. Combine purchases in the same first second by share quantity. Omit accounts buying both outcomes during that first second because the order is ambiguous.
 4. Store one observation per account and market, including seconds since opening, first price, side and whether it bought both sides during the window. Only a truncated hash of the public address is stored. This pseudonym is linkable. Raw activity and profile information are discarded.
-5. Save observations and outcome together. A failed page leaves the market eligible for retry. Each scheduled run checks the last 24 hours for missing windows. Already committed records are immutable. Late corrections and reports after import are not incorporated. Use a longer lookback after extended outages.
+5. Save observations and outcome together. A failed page leaves the market eligible for retry. Each scheduled run checks the last 24 hours for missing windows. Already committed records are immutable. Late corrections and reports after import are not incorporated. After extended downtime the import resumes at the last saved market. A failed connection gets one retry.
 
 ## Interpreting the table
 
@@ -39,6 +39,8 @@ One hypothetical share held to settlement scores 1 minus entry price if correct,
 Coverage divides qualifying observations by the number of available settled markets. Daily activity uses elapsed days including inactivity, starting at the first available market. A partial day alone is too short for this metric. Win rate and mean price weight each market equally.
 
 First half applies the minimum and ranks using the earlier half of the selected window only. The original ten accounts remain in the comparison even if they disappear. The ETH study selects the day beginning 2026-12-15 14:25 UTC. Only a full archive can reproduce it. Many accounts share the same market outcome, so the observations are correlated.
+
+The explorer reports how many settled markets had at least one unambiguous first buy before applying filters. Empty activity windows remain in the coverage denominator. To reproduce the follow-up, load another 12 hours through epoch 1797474300 and run `study.sql` against the database.
 
 ## Operations
 

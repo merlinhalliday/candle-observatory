@@ -27,7 +27,7 @@ async function loadBoard() {
   if(token!==version) return
   board=data
   $('stamp').textContent=board.markets ?
-    utc(board.first)+' – '+utc(board.end)+' UTC · '+board.markets+' settled markets · '+board.accounts.toLocaleString()+' accounts' :
+    utc(board.first)+' – '+utc(board.end)+' UTC · '+board.markets+' settled markets · '+board.observed+' with first buys · ' +board.accounts.toLocaleString()+' accounts' :
     'No settled markets for this asset yet.'
   $('ranked').textContent=board.total.toLocaleString()+' qualifying accounts'
   $('page').textContent=(page+1)+' / '+Math.max(1,Math.ceil(board.total/6))
