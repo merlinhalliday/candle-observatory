@@ -2,25 +2,38 @@
 from collections import defaultdict
 from itertools import accumulate
 
-POINTS = ("t0", "t1", "t2", "t3", "t4")
+POINTS = ("t0", "t1", "t2", "t3", "t4", "overall")
 
 
 def positions(trades, start):
-    changes = defaultdict(lambda: [0] * 5)
+    # Combine simultaneous changes before counting a reversal.
+    changes = defaultdict(lambda: defaultdict(int))
     for ts, account, action, side, size in trades:
-        minute = max(0, (ts - start) // 60 + 1)
-        if minute >= 5:
+        if ts >= start + 300:
             continue
-        # Integer microshares keep equal purchases and sales exactly flat.
         shares = round(size * 1_000_000)
         if action == "SELL":
             shares = -shares
         if side == "Down":
             shares = -shares
-        changes[account][minute] += shares
+        changes[account][ts - start] += shares
 
-    for account, deltas in changes.items():
-        yield account, tuple(value / 1_000_000 for value in accumulate(deltas))
+    for account, events in changes.items():
+        minutes = [0] * 5
+        exposure = balance = previous = reversals = 0
+        for second, delta in sorted(events.items()):
+            minute = max(0, second // 60 + 1)
+            if minute < 5:
+                minutes[minute] += delta
+            # Every change contributes for the time remaining in the window.
+            exposure += delta * (300 - max(0, second))
+            balance += delta
+            if second >= 0 and balance * previous < 0:
+                reversals += 1
+            if balance or second < 0:
+                previous = balance
+        checkpoints = tuple(n / 1_000_000 for n in accumulate(minutes))
+        yield account, (*checkpoints, exposure / 1_000_000), reversals, min(events)
 
 
 counts = [f"{point}_{field}" for point in POINTS for field in ("correct", "total")]
@@ -38,8 +51,8 @@ def score_market(db, symbol, start, winner):
                            WHERE symbol=? AND start=?""", (symbol, start))
     snapshots = []
     scores = []
-    for account, values in positions(trades, start):
-        snapshots.append((symbol, start, account, *values))
+    for account, values, reversals, first_second in positions(trades, start):
+        snapshots.append((symbol, start, account, *values, reversals, first_second))
         if not any(values):
             continue
         row = [account, symbol]
@@ -47,7 +60,7 @@ def score_market(db, symbol, start, winner):
             correct = value > 0 if winner == "Up" else value < 0
             row.extend((correct, value != 0))
         scores.append(row)
-    db.executemany("INSERT INTO net_positions VALUES (?,?,?,?,?,?,?,?)", snapshots)
+    db.executemany("INSERT INTO net_positions VALUES (?,?,?,?,?,?,?,?,?,?,?)", snapshots)
     db.executemany(upsert, scores)
 
 

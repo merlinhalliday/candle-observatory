@@ -1,0 +1,19 @@
+[Unit]
+Description=Observatory daily account research
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=observatory
+WorkingDirectory=/opt/observatory/study
+Environment=OBS_DB=/var/lib/observatory/study.sqlite
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/observatory/env/bin/python -u watch.py
+Nice=15
+CPUQuota=50%
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/observatory

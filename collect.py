@@ -115,6 +115,22 @@ def coinbase(session, db, symbol, lower, end):
             time.sleep(.35)
 
 
+def identity(row):
+    wallet = row["proxy_wallet"].lower()
+    account = sha256(wallet.encode()).hexdigest()[:16]
+    return account, wallet, row.get("name") or row.get("pseudonym")
+
+
+def save_accounts(db, identities):
+    db.executemany("""INSERT INTO accounts(account,wallet,username,profile_url)
+                      VALUES (?,?,?,?)
+                      ON CONFLICT(account) DO UPDATE SET wallet=excluded.wallet,
+                      username=coalesce(excluded.username,accounts.username),
+                      profile_url=excluded.profile_url
+                      WHERE accounts.wallet IS NULL OR accounts.wallet=excluded.wallet""",
+                   [(a,w,n,"https://polymarket.com/profile/"+w) for a,w,n in identities])
+
+
 def save_market(session, db, symbol, start):
     market = outcome(session, symbol, start)
     if not market:
@@ -128,12 +144,15 @@ def save_market(session, db, symbol, start):
         up = minute_prices(session, tokens["Up"], start)
         down = minute_prices(session, tokens["Down"], start)
 
+    identities = set()
     fills = []
     buys = []
     sold = set()
     for row in activity(session, condition):
         ts = row["timestamp"]
-        account = sha256(row["proxy_wallet"].lower().encode()).hexdigest()[:16]
+        person = identity(row)
+        identities.add(person)
+        account = person[0]
         tx = bytes.fromhex(row["transaction_hash"].removeprefix("0x"))
         fills.append((*key, ts, account, row["side"], row["outcome"], row["price"], row["size"], tx))
         # Keep late reports for inspection. Never let post-close observations vote.
@@ -159,6 +178,7 @@ def save_market(session, db, symbol, start):
             entries = first_entries((r for r in buys if r["timestamp"]>=start),start)
             db.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?)",
                            [(*key,*row) for row in entries])
+        save_accounts(db, identities)
         db.executemany("""INSERT INTO fills(symbol,start,ts,account,action,side,price,size,tx)
                           VALUES (?,?,?,?,?,?,?,?,?)""", fills)
         db.executemany("INSERT INTO directions VALUES (?,?,?,?,?,?,?,?)", calls)

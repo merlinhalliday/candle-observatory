@@ -149,7 +149,7 @@ def test_net_boundaries():
               (300,"a","BUY","Down",0.3), (360,"a","SELL","Up",0.3),
               (479,"a","SELL","Down",0.3), (539,"a","BUY","Up",1),
               (540,"a","BUY","Down",2), (299,"b","SELL","Down",1)]
-    assert dict(positions(reversed(trades),300)) == {
+    assert {a:v[:5] for a,v,_,_ in positions(reversed(trades),300)} == {
         "a": (0.3,0,-0.3,0,1), "b": (1,1,1,1,1)
     }
 
