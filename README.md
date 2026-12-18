@@ -39,4 +39,4 @@ Open http://127.0.0.1:8130/observatory/ and choose a minimum of one call for sma
 
 Use OBS_DB to select the database. The service files under deploy/ assume /opt/observatory/study and a Python environment under /opt/observatory/env. Only proxy the dashboard on 8130. Check /observatory/health and journalctl -u candle-study. Monitor disk space. No automatic expiry is configured. The collector stops at an 8 GiB reserve.
 
-The optional [read-only SQLite Web](https://github.com/coleifer/sqlite-web) service uses a separate virtual environment with sqlite-web 0.8.2 and a root-only environment file containing a strong random SQLITE_WEB_PASSWORD. It binds only to loopback. Use SSH local forwarding and keep this service out of the web proxy and public firewall rules.
+The optional [read-only SQLite Web](https://github.com/coleifer/sqlite-web) service uses a separate virtual environment with sqlite-web 0.8.2. It binds only to loopback. Any local process with access to that port can read the database without a password. Use SSH local forwarding and keep this service out of the web proxy and public firewall rules.

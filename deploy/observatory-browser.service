@@ -4,9 +4,8 @@ After=network.target
 
 [Service]
 User=observatory
-EnvironmentFile=/etc/observatory-browser.env
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/observatory/browser/bin/sqlite_web -x -r -P -H 127.0.0.1 -p 8140 /var/lib/observatory/study.sqlite
+ExecStart=/opt/observatory/browser/bin/sqlite_web -x -r -H 127.0.0.1 -p 8140 /var/lib/observatory/study.sqlite
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
