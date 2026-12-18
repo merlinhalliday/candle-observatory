@@ -123,9 +123,9 @@ def test_lifetime_calls(db,monkeypatch):
     assert db.execute("SELECT reference,final FROM imports").fetchone()==(11,9)
     assert db.execute("SELECT side FROM entries").fetchone()==("Up",)
     assert db.execute("SELECT elapsed,side,bought_both,sold,correct FROM directions").fetchall()==[(-200,"Down",1,1,1)]
-    assert db.execute("SELECT correct,total FROM accuracy").fetchall()==[(1,1)]
+    assert db.execute("SELECT correct,total FROM accuracy WHERE total>0").fetchall()==[(1,1)]
     client=app.server.test_client()
-    assert b"100.0%" in client.get("/observatory/?minimum=1").data
+    assert b"100.0%" in client.get("/observatory/?minimum=1&rank=first").data
     assert b"100.0%" in client.get("/observatory/?minimum=1&early=1").data
     assert b"ETH study" in client.get("/observatory/?study=1").data
 
@@ -141,3 +141,30 @@ def test_failed_import(db,monkeypatch):
         collect.save_market(None,db,"BTC",300)
     assert db.execute("SELECT count(*) FROM imports").fetchone()==(0,)
     assert db.execute("SELECT count(*) FROM fills").fetchone()==(0,)
+
+
+def test_net_boundaries():
+    from positions import positions
+    trades = [(299,"a","BUY","Up",0.1), (299,"a","BUY","Up",0.2),
+              (300,"a","BUY","Down",0.3), (360,"a","SELL","Up",0.3),
+              (479,"a","SELL","Down",0.3), (539,"a","BUY","Up",1),
+              (540,"a","BUY","Down",2), (299,"b","SELL","Down",1)]
+    assert dict(positions(reversed(trades),300)) == {
+        "a": (0.3,0,-0.3,0,1), "b": (1,1,1,1,1)
+    }
+
+
+def test_net_rebuild(db):
+    from positions import rebuild
+    for symbol, start, winner in [("BTC",300,"Up"),("BTC",600,"Up"),("ETH",300,"Down")]:
+        db.execute("INSERT INTO markets VALUES (?,?,?,0)",(symbol,start,winner))
+        db.execute("INSERT INTO imports(symbol,start) VALUES (?,?)",(symbol,start))
+        db.execute("""INSERT INTO fills(symbol,start,ts,account,action,side,size)
+                      VALUES (?,?,?,'a','BUY','Up',1)""",(symbol,start,start))
+    for _ in range(2):
+        rebuild(db)
+    assert db.execute("SELECT t0,t1,t4_total FROM accuracy WHERE symbol='BTC'").fetchone()==(None,100,2)
+    client = app.server.test_client()
+    assert b"66.7%" in client.get("/observatory/?rank=t1&minimum=1").data
+    assert b"No matches" in client.get("/observatory/?rank=t0&minimum=1").data
+    assert client.get("/observatory/?rank=t5").status_code==400

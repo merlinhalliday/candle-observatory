@@ -4,7 +4,29 @@
 
 Every five minutes the collector checks completed five-minute markets for BTC, ETH, SOL, XRP, DOGE, BNB and HYPE. It waits ten minutes after close for reports. Flask reads the archive without polling. No exchange credentials are required.
 
-## What counts as a call?
+## Net position accuracy
+
+For each account and market I measure (Up bought − Up sold) − (Down bought − Down sold), in shares. Positive means Up, negative means Down. Zero and missing activity contribute no call. Selling Up alone therefore counts as Down exposure. A sale might simply unwind an earlier holding. These are changes implied by public fills. Transfers, incomplete histories and unobserved starting balances can make actual holdings different.
+
+T0 is immediately before the window opens. T1 through T4 are immediately before 60, 120, 180 and 240 seconds. Include all reported trades strictly earlier than each cutoff, including pre-open trades. A trade stamped exactly at 60 seconds first counts at T2. Reversals replace the previous direction. Each nonzero account-market position gets one vote per checkpoint, regardless of size.
+
+Each percentage is the fraction of those votes matching the published outcome. All pools counts across assets. The minimum sample applies only to the ranking column. Compare denominators before interpreting a change. Later samples can contain different markets and more information about the outcome.
+
+- `net_positions` holds signed share differences by market and account with activity before T4.
+- `accuracy` holds percentage columns `t0` through `t4` and their correct and total counts by account and asset. NULL means no calls. SQLite Web shows the percentages together in `checkpoint_accuracy`.
+- For an existing archive, pause collection, back up the database and run `python positions.py` with the same OBS_DB to rebuild from imported fills. New imports score once in the same transaction.
+
+## Alternative definitions
+
+These definitions use observed fills before close, including pre-open activity. Only the existing first-buy baseline is available alongside the five checkpoints.
+
+- Last buy takes the side of the latest purchase. Opposing purchases tied in that second leave the direction unknown.
+- Largest buy takes the side of the largest individual purchase by shares. Opposing ties abstain. A single order can produce several fills.
+- Closing net takes the sign of the same share difference immediately before 300 seconds.
+- Time-weighted exposure sums each signed position multiplied by the seconds held within the five-minute window, including the opening balance. The sign gives the direction. A zero sum abstains.
+- Single-sided participation filters out accounts buying both outcomes in the same market before scoring the first buy.
+
+## First-buy baseline
 
 Each public account gets at most one call per market. Its first recorded purchase for the condition before the end of the window sets the direction, however early it occurred. If both outcomes were bought during the same earliest second, the account has no unambiguous call. A seller with no qualifying purchase has no call either. These fills remain inspectable. Neither additional purchases nor sales change the first direction.
 

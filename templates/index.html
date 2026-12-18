@@ -17,7 +17,8 @@ td a{display:block}
 <body><main>
 <header><h1>Directional accuracy</h1><a href="?study=1">Original ETH study ↗</a></header>
 <p>{{ summary.loaded }} of {{ summary.markets }} markets processed · Latest close {{ stamp }}</p>
-<form>
+<a href="./">Net positions →</a>
+<form><input type="hidden" name="rank" value="first">
 <div class="filters">
 <label>Asset<select name="asset">{% for s in ['All'] + symbols|list %}<option {{ 'selected' if asset==s }}>{{ s }}</option>{% endfor %}</select></label>
 <label>Min. calls<select name="minimum">{% for n in [1,25,100,250,500] %}<option {{ 'selected' if minimum==n }}>{{ n }}</option>{% endfor %}</select></label>
@@ -31,13 +32,13 @@ td a{display:block}
 {%- endmacro %}
 <table><thead><tr><th>Account</th><th>Correct</th><th>Calls</th><th>Accuracy</th></tr></thead><tbody>
 {% for r in rows %}
-<tr class="{{ 'selected' if r.account==selected }}"><td><a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page }}&account={{ r.account }}#account">{{ r.account[:10] }}</a></td><td>{{ r.hits }}</td><td>{{ r.n }}</td><td>{{ rate(r) }}</td></tr>
+<tr class="{{ 'selected' if r.account==selected }}"><td><a href="?rank=first&asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page }}&account={{ r.account }}#account">{{ r.account[:10] }}</a></td><td>{{ r.hits }}</td><td>{{ r.n }}</td><td>{{ rate(r) }}</td></tr>
 {% else %}<tr><td colspan="4">No matches. Try a lower minimum.</td></tr>{% endfor %}
 </tbody></table>
 <div class="line">
-{% if page %}<a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page-1 }}">← Previous</a>{% endif %}
+{% if page %}<a href="?rank=first&asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page-1 }}">← Previous</a>{% endif %}
 <span>Page {{ page+1 }}</span>
-{% if more %}<a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page+1 }}">Next →</a>{% endif %}
+{% if more %}<a href="?rank=first&asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page+1 }}">Next →</a>{% endif %}
 </div>
 {% if details %}
 <section id="account">

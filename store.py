@@ -4,6 +4,8 @@ from pathlib import Path
 import sqlite3
 import time
 
+from positions import POINTS
+
 SYMBOLS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE")
 DB = Path(os.getenv("OBS_DB", "study.sqlite")).resolve()
 
@@ -55,10 +57,26 @@ def connect(readonly=False):
         CREATE INDEX IF NOT EXISTS direction_accounts ON directions(account);
         CREATE INDEX IF NOT EXISTS early_calls ON directions(account,symbol,correct)
           WHERE elapsed<0;
+        CREATE TABLE IF NOT EXISTS net_positions (
+          symbol TEXT, start INTEGER, account TEXT,
+          t0 REAL, t1 REAL, t2 REAL, t3 REAL, t4 REAL,
+          PRIMARY KEY(symbol,start,account)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS accuracy (
           account TEXT, symbol TEXT, correct INTEGER, total INTEGER,
           PRIMARY KEY(account,symbol)
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS by_account ON entries(symbol,account,start);
     """)
+    columns = {row[1] for row in db.execute("PRAGMA table_xinfo(accuracy)")}
+    for point in POINTS:
+        if point not in columns:
+            db.execute(f"ALTER TABLE accuracy ADD COLUMN {point}_correct INTEGER DEFAULT 0")
+            db.execute(f"ALTER TABLE accuracy ADD COLUMN {point}_total INTEGER DEFAULT 0")
+            db.execute(f"""ALTER TABLE accuracy ADD COLUMN {point} REAL AS
+                           (round(100.0*{point}_correct/nullif({point}_total,0),2))""")
+    # SQLite Web hides generated columns in tables. Expose them together in a view.
+    db.execute("""CREATE VIEW IF NOT EXISTS checkpoint_accuracy AS
+                  SELECT account,symbol,t0,t1,t2,t3,t4,
+                         t0_total,t1_total,t2_total,t3_total,t4_total FROM accuracy""")
     return db

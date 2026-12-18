@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Candle Observatory · Directional accuracy</title>
+<link rel="stylesheet" href="assets/site.css?v=4">
+<style>
+a{color:#70f5b6} .filters{grid-template-columns:1fr 1fr 1fr auto;align-items:end}
+
+.selected{background:#243654}
+small{display:block;color:#bac4e3}
+.focus{color:#70f5b6;background:#70f5b609}
+@media(max-width:480px){.filters{grid-template-columns:1fr 1fr}td,th{padding:5px 1px}main{padding:6px}}
+</style>
+</head>
+<body><main>
+<header><h1>Net position accuracy</h1><a href="?rank=first">First buy ↗</a><a href="?study=1">Original ETH study ↗</a></header>
+<p>{{ summary.loaded }} markets processed · Latest close {{ stamp }}</p>
+<form class="filters">
+<label>Rank by<select name="rank">{% for p in points %}<option value="{{ p }}" {{ 'selected' if rank==p }}>{{ p|upper }}</option>{% endfor %}</select></label>
+<label>Asset<select name="asset">{% for s in ['All'] + symbols|list %}<option {{ 'selected' if asset==s }}>{{ s }}</option>{% endfor %}</select></label>
+<label>Min. calls<select name="minimum">{% for n in [1,25,100,250,500] %}<option {{ 'selected' if minimum==n }}>{{ n }}</option>{% endfor %}</select></label>
+<button>Apply</button></form>
+<p>T0 is just before opening. T1–T4 are one to four minutes later. At each point I subtract net Down shares from net Up shares, using buys and sales recorded before that second. Positive calls Up, negative calls Down. Flat accounts sit out.</p>
+<p>Each cell shows accuracy and correct calls / calls. The minimum applies to {{ rank|upper }} only. Select an account for its asset breakdown.</p>
+{% set query = '?asset=' ~ asset ~ '&minimum=' ~ minimum ~ '&rank=' ~ rank %}
+{% macro grid(data, label) %}
+<div class="scroll"><table>
+<thead><tr><th>{{ label }}</th>{% for p in points %}<th class="{{ 'focus' if p==rank }}">{{ p|upper }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for r in data %}
+<tr class="{{ 'selected' if r.account==selected }}">
+<td>{% if r.asset %}{{ r.asset }}{% else %}<a href="{{ query }}&page={{ page }}&account={{ r.account }}#account">{{ r.account[:8] }}</a>{% endif %}</td>
+{% for p in points %}
+{% set hits = r[p ~ '_correct'] %}
+{% set n = r[p ~ '_total'] %}
+<td class="{{ 'focus' if p==rank }}">{% if n %}{{ "%.1f"|format(100*hits/n) }}%<small>{{ hits }}/{{ n }}</small>{% else %}—{% endif %}</td>
+{% endfor %}
+</tr>
+{% else %}<tr><td colspan="6">No matches. Try a lower minimum.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+{{ grid(rows, 'Account') }}
+<div class="line">
+{% if page %}<a href="{{ query }}&page={{ page-1 }}">← Previous</a>{% endif %}
+<span>Page {{ page+1 }}</span>
+{% if more %}<a href="{{ query }}&page={{ page+1 }}">Next →</a>{% endif %}
+</div>
+{% if details %}
+<section id="account"><strong>{{ selected }}</strong>
+{{ grid(details, 'Asset') }}</section>
+{% endif %}
+<footer>Public fills can miss changes in holdings. Each minute can include a different set of markets. By T4 most of the price movement may already be visible, so a higher score alone says little about skill.</footer>
+</main></body></html>

@@ -8,6 +8,7 @@ import sys
 import time
 
 import requests
+from positions import score_market
 from store import DB, SYMBOLS, candle, connect
 
 DATA = "https://data-api.polymarket.com/v2"
@@ -161,10 +162,11 @@ def save_market(session, db, symbol, start):
         db.executemany("""INSERT INTO fills(symbol,start,ts,account,action,side,price,size,tx)
                           VALUES (?,?,?,?,?,?,?,?,?)""", fills)
         db.executemany("INSERT INTO directions VALUES (?,?,?,?,?,?,?,?)", calls)
-        db.execute("""INSERT INTO accuracy
+        db.execute("""INSERT INTO accuracy(account,symbol,correct,total)
                       SELECT account,symbol,correct,1 FROM directions WHERE symbol=? AND start=?
                       ON CONFLICT(account,symbol) DO UPDATE SET
                       correct=accuracy.correct+excluded.correct,total=accuracy.total+1""", key)
+        score_market(db, symbol, start, winner)
 
 
 def update(symbol, lower, end):

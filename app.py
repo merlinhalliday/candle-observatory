@@ -8,6 +8,7 @@ import sqlite3
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 import plotly
+from positions import POINTS, counts
 from store import SYMBOLS, connect
 
 server = Flask(__name__, static_folder="assets", static_url_path="/observatory/assets")
@@ -21,6 +22,9 @@ def home():
     symbol = request.args.get("asset","All")
     minimum = request.args.get("minimum",100,type=int)
     early = request.args.get("early") == "1"
+    rank = request.args.get("rank", "first" if early else "t0")
+    if rank not in (*POINTS, "first"):
+        abort(400)
     page = request.args.get("page",0,type=int)
     if symbol not in ("All", *SYMBOLS) or minimum not in (1,25,100,250,500) or not 0<=page<=100000:
         abort(400)
@@ -29,6 +33,8 @@ def home():
         db.execute("BEGIN")
         summary = db.execute("""SELECT count(*) AS loaded, max(start) AS latest,
                              (SELECT count(*) FROM markets) AS markets FROM imports""").fetchone()
+        if rank in POINTS:
+            return net_table(db, summary, symbol, minimum, rank, page)
         totals = "SELECT account,symbol,correct,total FROM accuracy"
         if early:
             totals = "SELECT account,symbol,correct,1 AS total FROM directions WHERE elapsed<0"
@@ -49,8 +55,28 @@ def home():
                                GROUP BY symbol ORDER BY symbol""", (selected,early)).fetchall()
     stamp = time.strftime("%d %b %Y %H:%M UTC",time.gmtime(summary["latest"]+300)) if summary["latest"] else ""
     return render_template("index.html",symbols=SYMBOLS,rows=rows[:10],more=len(rows)>10,
-                           page=page,early=int(early),selected=selected,details=breakdown,summary=summary,
+                           page=page,rank=rank,early=int(early),selected=selected,details=breakdown,summary=summary,
                            stamp=stamp,asset=symbol,minimum=minimum)
+
+
+def net_table(db, summary, symbol, minimum, rank, page):
+    # Sum counts before dividing so a small asset sample cannot skew All.
+    sums = ", ".join(f"sum({field}) AS {field}" for field in counts)
+    rows = db.execute(f"""SELECT account, {sums} FROM accuracy
+                          WHERE ?='All' OR symbol=?
+                          GROUP BY account HAVING sum({rank}_total)>=?
+                          ORDER BY 1.0*sum({rank}_correct)/sum({rank}_total) DESC,
+                                   sum({rank}_total) DESC,account
+                          LIMIT 11 OFFSET ?""", (symbol,symbol,minimum,page*10)).fetchall()
+    selected = request.args.get("account") or (rows[0]["account"] if rows else "")
+    details = db.execute(f"""SELECT 'All' AS asset, {sums} FROM accuracy WHERE account=?
+                             HAVING count(*)>0
+                             UNION ALL SELECT symbol, {sums} FROM accuracy WHERE account=?
+                             GROUP BY symbol""", (selected,selected)).fetchall()
+    stamp = time.strftime("%d %b %Y %H:%M UTC",time.gmtime(summary["latest"]+300)) if summary["latest"] else ""
+    return render_template("net.html",symbols=SYMBOLS,rows=rows[:10],more=len(rows)>10,
+                           page=page,rank=rank,points=POINTS,selected=selected,details=details,
+                           summary=summary,stamp=stamp,asset=symbol,minimum=minimum)
 
 
 @server.get("/observatory/plotly.js")
