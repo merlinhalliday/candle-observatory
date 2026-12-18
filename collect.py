@@ -40,7 +40,9 @@ def outcome(session, symbol, start):
     if not info["closed"] or sorted(prices) != [0, 1]:
         return None
     tokens = dict(zip(names, json.loads(info["clobTokenIds"]), strict=True))
-    return info["conditionId"], tokens, names[prices.index(1)]
+    meta = (info.get("events") or [{}])[0].get("eventMetadata") or {}
+    refs = (info.get("resolutionSource"), meta.get("priceToBeat"), meta.get("finalPrice"))
+    return info["conditionId"], tokens, names[prices.index(1)], refs
 
 
 def minute_prices(session, token, start):
@@ -51,17 +53,14 @@ def minute_prices(session, token, start):
             if row["resolution_seconds"] == 60 and start <= row["timestamp"] < start+300}
 
 
-def purchases(session, condition, start):
+def activity(session, condition):
     params = dict(condition=condition, limit=1000, taker_only="false")
     for _ in range(50):
         page = fetch(session, DATA + "/trades", **params)
         for row in page["data"]:
             if row["condition_id"].lower() != condition.lower():
                 raise ValueError("Unexpected condition")
-            if row["side"] == "BUY" and start <= row["timestamp"] < start+300:
-                yield row
-        if any(row["timestamp"] < start for row in page["data"]):
-            return
+            yield row
         pagination = page["pagination"]
         cursor = pagination["next_cursor"]
         if not cursor and not pagination.get("has_more"):
@@ -119,19 +118,53 @@ def save_market(session, db, symbol, start):
     market = outcome(session, symbol, start)
     if not market:
         return
-    condition, tokens, winner = market
-    up = minute_prices(session, tokens["Up"], start)
-    down = minute_prices(session, tokens["Down"], start)
-    entries = list(first_entries(purchases(session, condition, start), start))
+    condition, tokens, winner, refs = market
+    key = (symbol, start)
+    previous = db.execute("SELECT winner FROM markets WHERE symbol=? AND start=?", key).fetchone()
+    if previous and previous[0] != winner:
+        raise ValueError("Published outcome changed")
+    if not previous:
+        up = minute_prices(session, tokens["Up"], start)
+        down = minute_prices(session, tokens["Down"], start)
+
+    fills = []
+    buys = []
+    sold = set()
+    for row in activity(session, condition):
+        ts = row["timestamp"]
+        account = sha256(row["proxy_wallet"].lower().encode()).hexdigest()[:16]
+        tx = bytes.fromhex(row["transaction_hash"].removeprefix("0x"))
+        fills.append((*key, ts, account, row["side"], row["outcome"], row["price"], row["size"], tx))
+        # Keep late reports for inspection. Never let post-close observations vote.
+        if ts < start+300:
+            if row["side"] == "BUY":
+                buys.append(row)
+            elif row["side"] == "SELL":
+                sold.add(account)
+
+    calls = [(*key, a, delay, side, both, int(a in sold), int(side==winner))
+             for a,delay,side,_,both in first_entries(buys,start)]
+    now = int(time.time())
     with db:
-        inserted = db.execute("INSERT OR IGNORE INTO markets VALUES (?,?,?,?)",
-                              (symbol, start, winner, int(time.time())))
+        inserted = db.execute("INSERT OR IGNORE INTO imports VALUES (?,?,?,?,?,?,?,?)",
+                              (*key,condition,*refs,now,len(fills)))
         if not inserted.rowcount:
             return
-        db.executemany("INSERT INTO prices VALUES (?,?,?,?)",
-                       [(symbol, t, up.get(t), down.get(t)) for t in range(start,start+300,60)])
-        db.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?)",
-                       [(symbol, start, *row) for row in entries])
+        if not previous:
+            db.execute("INSERT INTO markets VALUES (?,?,?,?)", (*key,winner,now))
+            db.executemany("INSERT INTO prices VALUES (?,?,?,?)",
+                           [(symbol,t,up.get(t),down.get(t)) for t in range(start,start+300,60)])
+            # Preserve the published in-window study separately.
+            entries = first_entries((r for r in buys if r["timestamp"]>=start),start)
+            db.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?)",
+                           [(*key,*row) for row in entries])
+        db.executemany("""INSERT INTO fills(symbol,start,ts,account,action,side,price,size,tx)
+                          VALUES (?,?,?,?,?,?,?,?,?)""", fills)
+        db.executemany("INSERT INTO directions VALUES (?,?,?,?,?,?,?,?)", calls)
+        db.execute("""INSERT INTO accuracy
+                      SELECT account,symbol,correct,1 FROM directions WHERE symbol=? AND start=?
+                      ON CONFLICT(account,symbol) DO UPDATE SET
+                      correct=accuracy.correct+excluded.correct,total=accuracy.total+1""", key)
 
 
 def update(symbol, lower, end):
@@ -145,11 +178,13 @@ def update(symbol, lower, end):
             coinbase(session, db, symbol, lower, end)
         except (requests.RequestException, ValueError) as exc:
             logging.warning("%s candles: %s", symbol, exc)
-        saved = {t for t, in db.execute("SELECT start FROM markets WHERE symbol=? AND start>=?",
+        saved = {t for t, in db.execute("SELECT start FROM imports WHERE symbol=? AND start>=?",
                                         (symbol, lower))}
         for start in range(end-300, lower-1, -300):
             if start in saved:
                 continue
+            if shutil.disk_usage(DB.parent).free < 8 * 1024**3:
+                raise RuntimeError("Disk reserve reached")
             try:
                 save_market(session, db, symbol, start)
             except (requests.RequestException, ValueError, KeyError) as exc:

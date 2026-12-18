@@ -16,7 +16,41 @@ lock = Lock()
 
 @server.get("/observatory/")
 def home():
-    return render_template("index.html", symbols=SYMBOLS)
+    if request.args.get("study"):
+        return render_template("study.html", symbols=SYMBOLS)
+    symbol = request.args.get("asset","All")
+    minimum = request.args.get("minimum",100,type=int)
+    early = request.args.get("early") == "1"
+    page = request.args.get("page",0,type=int)
+    if symbol not in ("All", *SYMBOLS) or minimum not in (1,25,100,250,500) or not 0<=page<=100000:
+        abort(400)
+    with closing(connect(True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        summary = db.execute("""SELECT count(*) AS loaded, max(start) AS latest,
+                             (SELECT count(*) FROM markets) AS markets FROM imports""").fetchone()
+        totals = "SELECT account,symbol,correct,total FROM accuracy"
+        if early:
+            totals = "SELECT account,symbol,correct,1 AS total FROM directions WHERE elapsed<0"
+        rows = db.execute(f"""SELECT account,sum(correct) AS hits,sum(total) AS n
+                          FROM ({totals}) WHERE ?='All' OR symbol=?
+                          GROUP BY account HAVING sum(total)>=?
+                          ORDER BY 1.0*sum(correct)/sum(total) DESC,n DESC,account
+                          LIMIT 11 OFFSET ?""", (symbol,symbol,minimum,page*10)).fetchall()
+        selected = request.args.get("account") or (rows[0]["account"] if rows else "")
+        breakdown = db.execute("""WITH calls AS (
+                                  SELECT * FROM directions WHERE account=? AND (?=0 OR elapsed<0)
+                               )
+                               SELECT coalesce(symbol,'All') AS asset,sum(correct) AS hits,
+                               count(*) AS n,sum(elapsed<0) AS early,sum(elapsed>=240) AS late,
+                               sum(sold) AS sellers,sum(bought_both) AS both
+                               FROM (SELECT NULL AS symbol,correct,elapsed,sold,bought_both FROM calls
+                                     UNION ALL SELECT symbol,correct,elapsed,sold,bought_both FROM calls)
+                               GROUP BY symbol ORDER BY symbol""", (selected,early)).fetchall()
+    stamp = time.strftime("%d %b %Y %H:%M UTC",time.gmtime(summary["latest"]+300)) if summary["latest"] else ""
+    return render_template("index.html",symbols=SYMBOLS,rows=rows[:10],more=len(rows)>10,
+                           page=page,early=int(early),selected=selected,details=breakdown,summary=summary,
+                           stamp=stamp,asset=symbol,minimum=minimum)
 
 
 @server.get("/observatory/plotly.js")

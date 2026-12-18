@@ -1,0 +1,21 @@
+[Unit]
+Description=Private read-only Observatory SQLite Web
+After=network.target
+
+[Service]
+User=observatory
+EnvironmentFile=/etc/observatory-browser.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/observatory/browser/bin/sqlite_web -x -r -P -H 127.0.0.1 -p 8140 /var/lib/observatory/study.sqlite
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+IPAddressDeny=any
+IPAddressAllow=localhost
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

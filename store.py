@@ -37,6 +37,28 @@ def connect(readonly=False):
           side TEXT, price REAL, both INTEGER,
           PRIMARY KEY(symbol,start,account)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS imports (
+          symbol TEXT, start INTEGER, condition TEXT, source TEXT,
+          reference REAL, final REAL, recorded INTEGER, fills INTEGER,
+          PRIMARY KEY(symbol,start)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS fills (
+          id INTEGER PRIMARY KEY, symbol TEXT, start INTEGER, ts INTEGER,
+          account TEXT, action TEXT, side TEXT, price REAL, size REAL, tx BLOB
+        );
+        CREATE INDEX IF NOT EXISTS market_fills ON fills(symbol,start);
+        CREATE TABLE IF NOT EXISTS directions (
+          symbol TEXT, start INTEGER, account TEXT, elapsed INTEGER, side TEXT,
+          bought_both INTEGER, sold INTEGER, correct INTEGER,
+          PRIMARY KEY(symbol,start,account)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS direction_accounts ON directions(account);
+        CREATE INDEX IF NOT EXISTS early_calls ON directions(account,symbol,correct)
+          WHERE elapsed<0;
+        CREATE TABLE IF NOT EXISTS accuracy (
+          account TEXT, symbol TEXT, correct INTEGER, total INTEGER,
+          PRIMARY KEY(account,symbol)
+        ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS by_account ON entries(symbol,account,start);
     """)
     return db

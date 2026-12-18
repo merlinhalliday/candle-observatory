@@ -15,7 +15,7 @@ def db(tmp_path, monkeypatch):
 
 
 def fill(t, side, price, size=1):
-    return dict(timestamp=t, outcome=side, price=price, size=size, proxy_wallet="Example")
+    return dict(transaction_hash="0x0123",side="BUY",timestamp=t, outcome=side, price=price, size=size, proxy_wallet="Example")
 
 
 def test_earliest_buy_weighted_and_two_sided():
@@ -27,23 +27,23 @@ def test_earliest_buy_weighted_and_two_sided():
     assert list(collect.first_entries(rows+[fill(310,"Down",.6)],300)) == []
 
 
-def test_window_and_cursor(monkeypatch):
+def test_full_history_and_cursor(monkeypatch):
     def page(session,url,**params):
         times = [600,599] if "cursor" not in params else [300,299]
         rows = [dict(timestamp=t,condition_id="abc",side="BUY") for t in times]
         rows.append(dict(timestamp=310,condition_id="abc",side="SELL"))
-        return {"data":rows, "pagination":{"next_cursor":"two"}}
+        return {"data":rows, "pagination":{"next_cursor":None if "cursor" in params else "two"}}
     monkeypatch.setattr(collect,"fetch",page)
-    assert [r["timestamp"] for r in collect.purchases(None,"abc",300)] == [599,300]
+    assert [r["timestamp"] for r in collect.activity(None,"abc")] == [600,599,310,300,299,310]
 
 
 def test_settlement_once(db,monkeypatch):
     monkeypatch.setattr(collect,"outcome",lambda *a:None)
     collect.save_market(None,db,"ETH",300)
     assert not db.execute("SELECT * FROM markets").fetchall()
-    monkeypatch.setattr(collect,"outcome",lambda *a:("abc",{"Up":"a","Down":"b"},"Up"))
+    monkeypatch.setattr(collect,"outcome",lambda *a:("abc",{"Up":"a","Down":"b"},"Up",("chainlink",20,21)))
     monkeypatch.setattr(collect,"minute_prices",lambda *a:{300:.5})
-    monkeypatch.setattr(collect,"purchases",lambda *a:[fill(350,"Up",.8)])
+    monkeypatch.setattr(collect,"activity",lambda *a:[fill(350,"Up",.8)])
     for _ in range(2):
         collect.save_market(None,db,"ETH",300)
     assert db.execute("SELECT count(*) FROM entries").fetchone()==(1,)
@@ -107,4 +107,37 @@ def test_incomplete_page_is_not_a_finished_market(monkeypatch):
     page = {"data":[], "pagination":{"has_more": True, "next_cursor":None}}
     monkeypatch.setattr(collect,"fetch",lambda *a,**k:page)
     with pytest.raises(ValueError,match="Incomplete"):
-        list(collect.purchases(None,"abc",300))
+        list(collect.activity(None,"abc"))
+
+def test_lifetime_calls(db,monkeypatch):
+    rows = [fill(100,"Down",.3),fill(300,"Up",.6),
+            dict(fill(104,"Down",.4),side="SELL"),
+            dict(fill(600,"Up",.2),proxy_wallet="Late"),
+            dict(fill(88,"Down",.8),side="SELL",proxy_wallet="Seller")]
+    monkeypatch.setattr(collect,"outcome",lambda *a:("abc",{"Up":"a","Down":"b"},"Down",("feed",11,9)))
+    monkeypatch.setattr(collect,"minute_prices",lambda *a:{})
+    monkeypatch.setattr(collect,"activity",lambda *a:rows)
+    for _ in range(2):
+        collect.save_market(None,db,"BTC",300)
+    assert db.execute("SELECT count(*) FROM fills").fetchone()==(5,)
+    assert db.execute("SELECT reference,final FROM imports").fetchone()==(11,9)
+    assert db.execute("SELECT side FROM entries").fetchone()==("Up",)
+    assert db.execute("SELECT elapsed,side,bought_both,sold,correct FROM directions").fetchall()==[(-200,"Down",1,1,1)]
+    assert db.execute("SELECT correct,total FROM accuracy").fetchall()==[(1,1)]
+    client=app.server.test_client()
+    assert b"100.0%" in client.get("/observatory/?minimum=1").data
+    assert b"100.0%" in client.get("/observatory/?minimum=1&early=1").data
+    assert b"ETH study" in client.get("/observatory/?study=1").data
+
+
+def test_failed_import(db,monkeypatch):
+    monkeypatch.setattr(collect,"outcome",lambda *a:("abc",{"Up":"a","Down":"b"},"Up",(None,None,None)))
+    monkeypatch.setattr(collect,"minute_prices",lambda *a:{})
+    def broken(*args):
+        yield fill(301,"Up",.4)
+        raise ValueError("incomplete")
+    monkeypatch.setattr(collect,"activity",broken)
+    with pytest.raises(ValueError):
+        collect.save_market(None,db,"BTC",300)
+    assert db.execute("SELECT count(*) FROM imports").fetchone()==(0,)
+    assert db.execute("SELECT count(*) FROM fills").fetchone()==(0,)

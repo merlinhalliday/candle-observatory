@@ -3,40 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Candle Observatory · First entries</title>
-<link rel="stylesheet" href="assets/site.css?v=3">
-<script defer src="plotly.js"></script>
-<script defer src="assets/explore.js?v=3"></script>
+<title>Candle Observatory · Directional accuracy</title>
+<link rel="stylesheet" href="assets/site.css?v=4">
+<style>
+a{color:#70f5b6} .filters{grid-template-columns:1fr 1fr auto;align-items:end}
+.track{display:inline-block;background:#343c5a;width:43%;margin-right:8px;text-align:left}
+.track i{height:7px;background:#70f5b6;display:block}
+.selected{background:#243654}
+td a{display:block}
+@media(max-width:480px){.track{display:none}.filters select{font-size:12px}main{padding:6px}}
+</style>
 </head>
-<body>
-<main>
-<header><h1>Candle Observatory</h1><div><button id="example">ETH study</button> <button id="refresh">↻ Latest</button></div></header>
-<div id="stamp" role="status">Reading completed markets…</div>
+<body><main>
+<header><h1>Directional accuracy</h1><a href="?study=1">Original ETH study ↗</a></header>
+<p>{{ summary.loaded }} of {{ summary.markets }} markets processed · Latest close {{ stamp }}</p>
+<form>
 <div class="filters">
-<label>Asset<select id="symbol">{% for symbol in symbols %}<option>{{ symbol }}</option>{% endfor %}</select></label>
-<label>Window<select id="hours"><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
-<label>Min. markets<select id="minimum"><option>1</option><option>5</option><option selected>25</option><option>100</option></select></label>
-<label>Rank by<select id="order"><option value="score">Net score</option><option value="early">First half</option><option value="rate">Win rate</option><option value="count">Activity</option><option value="mean">Score / entry</option></select></label>
+<label>Asset<select name="asset">{% for s in ['All'] + symbols|list %}<option {{ 'selected' if asset==s }}>{{ s }}</option>{% endfor %}</select></label>
+<label>Min. calls<select name="minimum">{% for n in [1,25,100,250,500] %}<option {{ 'selected' if minimum==n }}>{{ n }}</option>{% endfor %}</select></label>
+<button>Apply</button></div>
+<label class="check"><input type="checkbox" name="early" value="1" {{ "checked" if early }}> Pre-open calls only</label>
+</form>
+<p>One call per account per market. The first buy before the close sets the direction, including pre-open buys. Simultaneous first buys on both sides and sell-only activity have no call.</p>
+{% macro rate(row) -%}
+{% set pct=100*row.hits/row.n %}
+<span class="track"><i style="width:{{ pct }}%"></i></span>{{ "%.1f"|format(pct) }}%
+{%- endmacro %}
+<table><thead><tr><th>Account</th><th>Correct</th><th>Calls</th><th>Accuracy</th></tr></thead><tbody>
+{% for r in rows %}
+<tr class="{{ 'selected' if r.account==selected }}"><td><a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page }}&account={{ r.account }}#account">{{ r.account[:10] }}</a></td><td>{{ r.hits }}</td><td>{{ r.n }}</td><td>{{ rate(r) }}</td></tr>
+{% else %}<tr><td colspan="4">No matches. Try a lower minimum.</td></tr>{% endfor %}
+</tbody></table>
+<div class="line">
+{% if page %}<a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page-1 }}">← Previous</a>{% endif %}
+<span>Page {{ page+1 }}</span>
+{% if more %}<a href="?asset={{ asset }}&minimum={{ minimum }}&early={{ early }}&page={{ page+1 }}">Next →</a>{% endif %}
 </div>
-<label class="check"><input type="checkbox" id="single"> Exclude markets where the account bought both sides</label>
-<div class="line"><strong id="ranked">Accounts</strong><div><button id="prev" aria-label="Previous page">‹</button> <span id="page"></span> <button id="next" aria-label="Next page">›</button></div></div>
-<p id="cohort" hidden></p>
-<div class="scroll"><table>
-<thead><tr><th>Account</th><th>Markets</th><th>Wins</th><th>Entry</th><th id="scoreTitle">Net score</th></tr></thead>
-<tbody id="rows"></tbody>
-</table></div>
-<p>Choose an account. Score assumes one share per market held to settlement, before fees. Actual returns are unknown.</p>
-<section id="detail" hidden>
-<div class="line"><strong id="who"></strong><span id="sample"></span></div>
-<div id="metrics"></div>
-<div id="split"></div>
-<div id="chart" aria-label="Running score over completed markets"></div>
-<div class="line"><strong>Inspect a market</strong><select aria-label="Market start UTC" id="round"></select></div>
-<div id="result"></div>
-<div class="scroll"><table><thead><tr><th>UTC</th><th>Up</th><th>Down</th><th>USD open</th><th>USD close</th></tr></thead><tbody id="minutes"></tbody></table></div>
-<p id="bar"></p>
+{% if details %}
+<section id="account">
+<strong>{{ selected }} · {{ 'pre-open only' if early else 'all recorded calls' }}</strong>
+<p>All combines the counts across assets. Each call has equal weight.</p>
+<table><thead><tr><th>Asset</th><th>Correct</th><th>Calls</th><th>Accuracy</th></tr></thead><tbody>
+{% for r in details %}<tr><td>{{ r.asset }}</td><td>{{ r.hits }}</td><td>{{ r.n }}</td><td>{{ rate(r) }}</td></tr>{% endfor %}
+</tbody></table>
+{% set d=details[0] %}
+<p>Across {{ d.n }} calls, {{ d.early }} began before the window and {{ d.late }} in the last minute. The account bought both sides in {{ d.both }} markets and sold shares in {{ d.sellers }}.</p>
 </section>
-<footer>Polymarket minute prices · Coinbase USD candles · UTC<br>Each account is a hash of a public address. Small samples can top the table by chance.</footer>
-</main>
-</body>
-</html>
+{% endif %}
+<footer>Accuracy measures agreement with the published outcome. Late entries can make this number look high. It cannot establish a persistent edge or actual earnings.</footer>
+</main></body></html>

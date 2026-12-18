@@ -119,4 +119,4 @@ $('refresh').onclick=()=>{example=false;page=0; loadBoard().catch(problem)}
 $('prev').onclick=()=>{page--; loadBoard().catch(problem)}
 $('next').onclick=()=>{page++; loadBoard().catch(problem)}
 $('round').onchange=()=>inspect().catch(problem)
-loadBoard().catch(problem)
+$('example').click()
