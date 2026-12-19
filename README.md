@@ -26,21 +26,34 @@ Each list takes up to ten accounts with at least 50 non-zero calls across three 
 
 ### Private SQLite Web views
 
-- `watchlist` includes former participants. A blank last active selection means tracking has stopped. It shows public profile links, download status and the latest successful refresh boundary.
+- `watchlist` includes former participants. A blank last active selection means tracking has stopped. It shows mapped public profile links and qualification dates.
 - `persistence` compares calls already recorded before first selection with cumulative 7, 14 and 30 day windows after selection. These start at first selection, ignoring the market already in progress. Filter to one asset or All, one metric and one period. A window can be open even when it contains results. Check calls and window_elapsed before interpreting it.
 - `peers_pct` averages the success rates of other non-flat accounts in the same markets and metric, one equal weight per matched market. Check matched against calls. The 95% Wilson intervals are descriptive. Shared market movements can make calls correlated. Selection itself favours good historical scores.
 - `specialisation` includes pre-open entries, late entries and reversals by asset. A reversal crosses from one non-zero direction to the other, even through a flat interval. Changes in the same second are combined.
 - `exposure_accuracy` groups markets by the magnitude of time-averaged signed shares. Offsetting directions cancel. These bands describe sustained exposure.
-- `activity_summary` measures active days, distinct markets and trade mix in the downloaded history. Five-minute and other-asset percentages use market slug patterns. A different naming convention can misclassify a market. Check coverage in watchlist before comparing accounts.
 
-### Collection
+### Forward study
 
-Run `python watch.py` after rebuilding existing archives. On the VPS, install and enable `candle-research.timer` with its matching service. Keep `research.sql` alongside the Python files. The daily process runs at low priority, limits requests to two per second, reserves 8 GiB free and stops within two hours. Check `journalctl -u candle-research`, free space and watchlist coverage regularly.
+My question is whether I could have seen a position in time to act on it. A good record calculated after settlement can disappear by the time another participant sees a quote.
 
-The collector keeps the stable account hash and records the public proxy wallet privately. For older observations it looks up recent markets for selected accounts to recover missing mappings. A missing address remains flagged. No private keys are needed. Keep the database, backups and SQLite Web private.
+1. **Screen.** At 02:00 UTC, `candidates` ranks the top 100 account/checkpoint combinations from up to 14 days of local data. Require 100 different five-minute windows across three UTC dates. Keep observed prices between 10¢ and 90¢. Average the outcome minus the checkpoint mark across simultaneous assets, then across windows. The score deducts two estimated standard errors to reduce the influence of small noisy samples. This is a discovery heuristic subject to selection bias.
+2. **Freeze.** Before a round opens, keep the four original research accounts in the private `anchors` table and fill up to ten places with the strongest positive scores, one place per account. Test every checkpoint T0–T4 on all seven currencies. Lock the list for 30 days even when daily rankings change. Overall uses future information and cannot provide a live signal.
+3. **Observe.** Each minute the VPS reads public condition fills from the start of trading. It computes signed shares available at polling time with timestamps strictly before the checkpoint, including pre-open activity. Zero abstains. The time recorded is when the snapshot finished. A reversal can change the next checkpoint. Missed observations are never reconstructed for this test.
+4. **Price.** Wait five seconds after observation. Read both books and price ten shares through visible asks in ascending order. Require both sides to have depth and average prices from 10¢ to 90¢. Reject observations later than 15 seconds, quotes completed after 30 seconds, book timestamps before observation or more than two seconds ahead, and books over five seconds apart. Keep only the summary. Use the market fee schedule and a further 1¢ per share for execution uncertainty. These paper prices cannot guarantee fills.
+5. **Compare.** Hold one direction through settlement per account, market and checkpoint. Each strategy is evaluated separately. The opposite strategy takes the other outcome. A random coin has a 50% expected win rate and the average of both sides' net results. The favourite uses the more expensive side, splitting ties. Results are cents per share, with no compounding or portfolio sizing.
 
-The [wallet activity feed](https://docs.polymarket.com/trading/wallet-activity.md) covers public activity across categories, excluding deposits and withdrawals. Each account gets a recent refresh before older history is paged in round-robin order. The daily refresh overlaps the previous boundary by 24 hours. Cursor progress and records commit together. The event key includes an occurrence count so identical fills in one transaction can coexist. Historical coverage means reaching the end of the available feed. Earlier omissions and late corrections can remain. Activity alone cannot establish realised profit.
+### Reading private results
 
+- `historical_replay` uses archived minute prices one minute after T0–T3 for the locked cohort over up to 14 days before selection. T4 has no later in-window mark. It uses a [fee approximation](https://docs.polymarket.com/trading/fees) of 0.05 for BTC and 0.01 for other assets multiplied by price times one minus price, plus 1¢. This uses the same history that helped choose the accounts. It cannot establish when a trade became visible or what price someone could have obtained.
+- `paper_monitor` shows feed delays and skipped quotes. `paper_calls` retains each signal including rejected attempts. `paper_progress` updates on settlement. `paper_results` refreshes daily with a 20-minute settlement allowance. Coverage measures timely feed reads across expected markets. Compare detected with trades to see additional exclusions.
+- After 30 days plus one day for late settlements, require 95% feed coverage, 200 distinct windows and 20 active trial days. Average simultaneous asset results within each window and average windows by trial day. Use exact one-sided sign tests on non-tied days for win rate above 50%, net return above zero and net return above each baseline. Use the largest p-value because all four conditions must pass. Multiply it by the number of accounts × checkpoints × directions in this round, capped at one. Require adjusted p below 0.05 and positive trade-weighted margins on all four comparisons.
+- This tests consistency under an independent-day sign assumption. Common trends across days, missing liquidity, multiple rounds and changing market conditions limit inference. A pass is evidence worth replicating in a fresh period. A failed threshold is inconclusive.
+
+### Wallet research on demand
+
+`watch.py --history ACCOUNT --days 30 --summary` fetches public [wallet activity](https://docs.polymarket.com/trading/wallet-activity.md) in memory. Use a full internal ID from SQLite Web. Omit --summary to stream JSON lines, or use --days 0 for all available pages. Gross activity is not reconciled profit. No scheduled wallet activity downloads or stored wallet transaction histories remain. The normal per-market fills and aggregate study continue to grow.
+
+Run with the study virtual environment and OBS_DB set. Keep wallet output and SQLite Web private. Install candle-live.timer and its service alongside candle-study and candle-research. For an older wallet archive, pause writers, run `python compact.py old.sqlite new.sqlite`, check the new database and swap it in with a rollback copy. Resume collection and restart the read-only services.
 
 ## Alternative definitions
 

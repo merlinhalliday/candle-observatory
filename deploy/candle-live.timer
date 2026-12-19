@@ -1,0 +1,9 @@
+[Unit]
+Description=Observe five-minute markets at each minute boundary
+
+[Timer]
+OnCalendar=*-*-* *:*:01 UTC
+AccuracySec=100ms
+
+[Install]
+WantedBy=timers.target

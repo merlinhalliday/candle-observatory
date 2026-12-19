@@ -86,17 +86,6 @@ def connect(readonly=False):
         CREATE TABLE IF NOT EXISTS accounts_of_interest (
             account TEXT PRIMARY KEY, last_qualified INTEGER
         );
-        CREATE TABLE IF NOT EXISTS account_sync (
-            account TEXT PRIMARY KEY, synced INTEGER, complete INTEGER DEFAULT 0,
-            history_cursor TEXT, history_tail TEXT, recent_cursor TEXT, recent_tail TEXT,
-            recent_start INTEGER, error TEXT
-        );
-        CREATE TABLE IF NOT EXISTS account_activity (
-            account TEXT, ts INTEGER, event BLOB, occurrence INTEGER,
-            kind TEXT, condition TEXT, token TEXT, outcome TEXT, action TEXT,
-            size TEXT, usdc TEXT, price TEXT, tx TEXT, slug TEXT,
-            PRIMARY KEY(account,ts,event,occurrence)
-        ) WITHOUT ROWID;
     """)
     db.executescript(Path(__file__).with_name("research.sql").read_text(encoding="utf-8"))
     columns = {row[1] for row in db.execute("PRAGMA table_xinfo(accuracy)")}

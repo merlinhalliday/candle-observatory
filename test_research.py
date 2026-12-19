@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from positions import positions, score_market
 from research import compare, DAY
-from watch import qualify, select_accounts, sync_page
+from watch import qualify, select_accounts, history
 import store
 
 
@@ -45,24 +45,6 @@ def test_expiry(db):
     assert db.execute("SELECT first_qualified FROM accounts WHERE account='b'").fetchone()==(1,)
 
 
-def test_activity_pages(db):
-    qualify(db,["a"],1)
-    db.execute("UPDATE accounts SET wallet='wallet'")
-    db.row_factory = sqlite3.Row
-    client = Mock()
-    row = dict(timestamp=100,type="TRADE",proxy_wallet="wallet",transaction_hash="tx")
-    page = client.get.return_value.json
-    page.return_value = dict(data=[row],pagination=dict(next_cursor="next"))
-    sync_page(db,client,"a")
-    page.return_value = dict(data=[row,dict(row,price=.4)],pagination=dict(next_cursor=None))
-    sync_page(db,client,"a",True)
-    assert client.get.call_args.kwargs["params"]["cursor"]=="next"
-    page.return_value = dict(data=[row,row,dict(row,price=.4)],pagination=dict(next_cursor=None))
-    sync_page(db,client,"a")
-    assert db.execute("SELECT count(*) FROM account_activity").fetchone()[0]==3
-    assert db.execute("SELECT complete FROM account_sync").fetchone()[0]==1
-
-
 def test_comparison(db):
     qualify(db,["a"],1000)
     for start in (300,900,1200,1200+DAY*8):
@@ -77,25 +59,8 @@ def test_comparison(db):
     assert db.execute("""SELECT days,calls,peers_pct FROM samples
                        WHERE asset='BTC' AND metric='t0' ORDER BY days""").fetchall()==[
                        (0,1,0),(7,1,0),(14,2,0),(30,2,0)]
-    for view in ("watchlist","specialisation","persistence","exposure_accuracy","activity_summary"):
+    for view in ("watchlist","specialisation","persistence","exposure_accuracy"):
         db.execute("SELECT * FROM "+view).fetchall()
-
-
-def test_wrong_wallet_and_broken_cursor(db):
-    qualify(db,["a"],1)
-    db.execute("UPDATE accounts SET wallet='wallet'")
-    db.row_factory = sqlite3.Row
-    client = Mock()
-    page = client.get.return_value.json
-    row = dict(timestamp=100,type="TRADE",proxy_wallet="wrong")
-    page.return_value = dict(data=[row],pagination=dict(next_cursor=None))
-    with pytest.raises(ValueError):
-        sync_page(db,client,"a")
-    page.return_value = dict(data=[],pagination=dict(next_cursor=None,has_more=True))
-    with pytest.raises(ValueError):
-        sync_page(db,client,"a")
-    assert db.execute("SELECT synced FROM account_sync").fetchone()[0] is None
-    assert db.execute("SELECT count(*) FROM account_activity").fetchone()[0]==0
 
 
 def test_private_identity(db):
@@ -109,3 +74,96 @@ def test_private_identity(db):
     assert response.status_code==200 and b"100.0%" in response.data
     assert b"private-name" not in response.data and b"polymarket.com/profile/" not in response.data
     assert b"0xaaaaaaaa" not in response.data
+
+
+def test_screen_and_forward(db):
+    from screen import freeze
+    from judge import report, sign_test
+    assert sign_test([1]*10)==1/1024
+    freeze(db,["a"],300)
+    freeze(db,["b"],900)
+    assert db.execute("SELECT count(*) FROM trials").fetchone()==(5,)
+    for t,reason in [(300,"ok"),(600,"ok"),(900,"late feed")]:
+        db.execute("INSERT INTO markets VALUES ('BTC',?,'Up',?)",(t,t+300))
+        db.execute("INSERT INTO checks VALUES (?,0,'BTC',?,?,?,.4,.6,.05,?,?)",
+                   (t,t+2,t+8,reason,t+7,t+7))
+        db.execute("INSERT INTO signals VALUES (?,0,'BTC','a',1)",(t,))
+    report(db,3600)
+    assert db.execute("""SELECT detected,trades,wins,net_cents FROM results
+                      WHERE minute=0 AND strategy='follow'""").fetchone()==(2,1,1,57.8)
+
+
+def test_live():
+    from live import observe, ask
+    from collect import identity
+    row = dict(timestamp=299,side="BUY",outcome="Up",proxy_wallet="a",size=1)
+    a = identity(row)[0]
+    assert observe([row,dict(row,timestamp=300,side="SELL")],{a},300)=={a:1}
+    assert observe([row,dict(row,outcome="Down")],{a},300)=={}
+    book = dict(asks=[dict(price=.6,size=10),dict(price=.4,size=5)],market="m",
+                timestamp=123000,min_order_size=5,asset_id="u")
+    assert ask(book,"u","m")==(.5,123)
+    book["asks"].pop(0)
+    with pytest.raises(ValueError):
+        ask(book,"u","m")
+
+
+def test_on_demand(db,capsys):
+    from collect import save_accounts
+    save_accounts(db,[("abc","wallet",None)])
+    client=Mock()
+    client.get.return_value.json.return_value=dict(
+        data=[dict(proxy_wallet="wallet",timestamp=10)],pagination=dict(next_cursor=None))
+    history(db,client,"abc",0)
+    assert "wallet" in capsys.readouterr().out
+    assert not db.execute("SELECT name FROM sqlite_master WHERE name='account_activity'").fetchone()
+
+
+def test_nominations(db):
+    from screen import screen
+    for i in range(105):
+        t = i*1800
+        for symbol in ("ETH","BTC"):
+            db.execute("INSERT INTO markets VALUES (?,?,'Up',?)",(symbol,t,t+300))
+            db.execute("INSERT INTO prices VALUES (?,?,.5,.5)",(symbol,t))
+            db.execute("INSERT INTO net_positions(symbol,start,account,t0) VALUES (?,?,'a',1)",(symbol,t))
+    ranked = screen(db,3*DAY)
+    assert ranked[0][:6]==("a",0,105,210,3,100)
+
+
+def test_final_thresholds():
+    from judge import measure
+    rows = [(d*DAY+j*300,1,.4,.6,.05) for d in range(30) for j in range(10)]
+    assert measure(rows,0,False,100,100,False)[-1]=="collecting"
+    assert measure(rows,0,False,100,94,True)[-1]=="insufficient coverage"
+    assert measure(rows,0,False,100,100,True)[-1]=="passed paper test"
+    assert measure(rows,0,True,100,100,True)[-1]=="inconclusive"
+    # Winning every favourite still cannot beat the favourite baseline.
+    assert measure([(t,h,q,p,f) for t,h,p,q,f in rows],0,False,100,100,True)[-1]=="inconclusive"
+
+
+def test_history_summary(db,capsys):
+    from collect import save_accounts
+    from watch import recover
+    save_accounts(db,[("abc","wallet",None)])
+    client = Mock()
+    item = dict(proxy_wallet="wallet",timestamp=100,type="TRADE",side="BUY",usdc_size="3.50")
+    client.get.return_value.json.return_value=dict(data=[item,item],pagination=dict(next_cursor=None))
+    history(db,client,"abc",0,True)
+    assert "TRADE BUY, 2, 7.00" in capsys.readouterr().out
+    recover(db,client,["not_in_accounts"])
+
+
+def test_monitor_views(db):
+    for view in ("historical_replay","paper_monitor","paper_progress","candidates","paper_results","paper_calls"):
+        db.execute("SELECT * FROM "+view).fetchall()
+
+
+def test_replay_uses_later_mark(db):
+    db.execute("INSERT INTO trials VALUES (600,'a',0)")
+    db.execute("INSERT INTO markets VALUES ('ETH',300,'Up',600)")
+    db.execute("INSERT INTO net_positions(symbol,start,account,t0) VALUES ('ETH',300,'a',1)")
+    db.execute("INSERT INTO prices VALUES ('ETH',300,.4,.6)")
+    assert db.execute("SELECT count(*) FROM historical_replay").fetchone()==(0,)
+    db.execute("INSERT INTO prices VALUES ('ETH',360,.6,.4)")
+    assert db.execute("SELECT follow_cents FROM historical_replay").fetchone()==(38.76,)

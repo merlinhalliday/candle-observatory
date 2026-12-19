@@ -1,0 +1,18 @@
+[Unit]
+Description=Observatory live paper observations
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=observatory
+WorkingDirectory=/opt/observatory/study
+Environment=OBS_DB=/var/lib/observatory/study.sqlite
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/observatory/env/bin/python -u live.py
+Nice=5
+TimeoutStartSec=52s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/observatory
