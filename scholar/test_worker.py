@@ -54,13 +54,51 @@ def test_delayed_depth_and_signal(monkeypatch):
                 outcomes='["Up","Down"]',clobTokenIds='["u","d"]',feeSchedule={"rate":.05})
     book = dict(asset_id="u",market="market",timestamp=1087000,min_order_size=5,
                 asks=[{"price":.5,"size":7},{"price":.6,"size":5}],bids=[{"price":.48}])
-    feed.read.side_effect=[info,book,dict(book,asset_id="d")]
+    feed.read.side_effect=[info]+[book,dict(book,asset_id="d")]*2
     monkeypatch.setattr(worker,"activity",lambda *args:[row,dict(row,timestamp=1080)])
     monkeypatch.setattr(worker.time,"sleep",lambda n:None)
-    monkeypatch.setattr(worker.time,"time",Mock(side_effect=[1081,1088]))
+    monkeypatch.setattr(worker.time,"time",Mock(side_effect=[1081,1082,1088]))
     data = {"slug":"example-960"}
     assert worker.capture(feed,spec,960,1080,data)=="ok"
     assert data["net"]=={account:3}
     assert data["Up"]["price"]==pytest.approx(.53)
     assert data["Up"]["bid"]==.48
     assert data["Down"]["depth"]==12
+
+
+def test_cached_feeds_cannot_be_scored(monkeypatch):
+    def cached(feed, condition):
+        feed.ages = [244]
+        return []
+    monkeypatch.setattr(worker,"activity",cached)
+    feed = Mock()
+    feed.read.return_value = dict(slug="example-960",closed=False,conditionId="market",
+                     endDate=datetime.fromtimestamp(1860,timezone.utc).isoformat())
+    assert worker.capture(feed,definition(),960,1080,{"slug":"example-960"})=="cached feed"
+
+
+def test_published_report_and_preserved_plan(tmp_path,monkeypatch):
+    from scholar import run as harness
+
+    lab,records = tmp_path/"lab",tmp_path/"records"
+    lab.mkdir()
+    records.mkdir()
+    (lab/"HYPOTHESES.md").write_text("first hypothesis")
+    monkeypatch.setattr(harness,"ROOT",tmp_path)
+    monkeypatch.setattr(harness,"LAB",lab)
+    monkeypatch.setattr(harness,"RECORDS",records)
+    monkeypatch.setattr(harness.shutil,"disk_usage",lambda path: Mock(free=100*1024**3))
+
+    def simulate(cmd,**kwargs):
+        if cmd[1]=="exec":
+            assert cmd[cmd.index("--model")+1]=="gpt-6.3-astra"
+            assert 'model_reasoning_effort="medium"' in cmd
+            harness.Path(cmd[cmd.index("-o")+1]).write_text("today's results")
+        return Mock(returncode=0)
+
+    monkeypatch.setattr(harness.subprocess,"run",simulate)
+    harness.run()
+    (lab/"HYPOTHESES.md").write_text("later hypothesis")
+    report, = records.glob("*.md")
+    assert report.read_text()=="today's results"
+    assert (records/"plans"/report.name).read_text()=="first hypothesis"

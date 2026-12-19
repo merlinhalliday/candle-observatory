@@ -33,6 +33,12 @@ def run():
         print(errors[-1] if errors else "No completed report",file=sys.stderr)
         raise SystemExit(result.returncode or 1)
     pending.replace(report)
+    # Keep changing hypotheses outside the agent's writable lab as dated evidence.
+    hypotheses = LAB/"HYPOTHESES.md"
+    if hypotheses.is_file() and hypotheses.resolve()==hypotheses and hypotheses.stat().st_size<=2_000_000:
+        plans = RECORDS/"plans"
+        plans.mkdir(exist_ok=True)
+        shutil.copyfile(hypotheses,plans/report.name)
     print("Report ready",report.name)
 
 

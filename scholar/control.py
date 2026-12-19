@@ -18,7 +18,7 @@ def show(path):
 
 
 def download():
-    paths = list(RECORDS.glob("*.md")) + list(LAB.glob("*.md"))
+    paths = list(RECORDS.glob("*.md")) + list((RECORDS/"plans").glob("*.md")) + list(LAB.glob("*.md"))
     for p in (LAB/"experiments").rglob("*"):
         if p.suffix in (".py",".md",".json",".sql",".toml",".txt",".R"):
             paths.append(p)
@@ -31,6 +31,7 @@ def download():
 
 
 def experiments():
+    show(LAB/"HYPOTHESES.md")
     path = RECORDS/"experiments.sqlite"
     if not path.exists():
         print("No independent studies registered.")
@@ -39,7 +40,7 @@ def experiments():
     studies = db.execute("""SELECT id,datetime(first,'unixepoch'),datetime(until,'unixepoch'),
                          count(start),count(winner) FROM studies LEFT JOIN observations USING(id)
                          GROUP BY id ORDER BY first DESC""").fetchall()
-    print(len(studies),"registered studies. UTC start, end, observations, resolved")
+    print(len(studies),"scheduled data collections. UTC start, end, observations, resolved")
     for row in studies:
         print(ascii(row[0]), *row[1:])
 

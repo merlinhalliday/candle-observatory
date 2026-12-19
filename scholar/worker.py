@@ -11,7 +11,7 @@ import time
 import requests
 
 sys.path.insert(0, "/opt/observatory/study")
-from collect import GAMMA, activity
+from collect import DATA, GAMMA, activity
 from live import BOOK, observe
 
 ROOT = Path("/var/lib/scholar/work")
@@ -89,9 +89,12 @@ def capture(feed, spec, start, cutoff, data):
     if int(datetime.fromisoformat(market["endDate"]).timestamp())!=start+spec["period"]:
         return "wrong end"
     condition = market["conditionId"]
+    feed.ages = []
     net = observe(activity(feed,condition),spec["accounts"],cutoff)
     seen = time.time()
-    data.update(condition=condition,seen=seen,net=net)
+    data.update(condition=condition,seen=seen,net=net,cache_age=feed.ages)
+    if any(age>15 for age in feed.ages):
+        return "cached feed"
     if seen>cutoff+15:
         return "late"
     if not net:
@@ -101,9 +104,13 @@ def capture(feed, spec, start, cutoff, data):
         return "unknown fees"
     tokens = dict(zip(json.loads(market["outcomes"]),json.loads(market["clobTokenIds"]),strict=True))
     time.sleep(spec["delay"])
-    for side in ("Up","Down"):
-        token = tokens[side]
-        data[side] = price(feed.read(BOOK,token_id=token),token,condition,spec["shares"])
+    for phase in ("initial","entry"):
+        if phase=="entry":
+            time.sleep(max(0,seen+spec["delay"]-time.time()))
+        target = data if phase=="entry" else data.setdefault("initial",{})
+        for side in ("Up","Down"):
+            token = tokens[side]
+            target[side] = price(feed.read(BOOK,token_id=token),token,condition,spec["shares"])
     data["quoted"] = time.time()
     if data["quoted"]>=min(start+spec["period"],cutoff+40):
         return "late quote"
