@@ -1,0 +1,14 @@
+approval_policy = "never"
+default_permissions = "research"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
+web_search = "live"
+[permissions.research]
+extends = ":workspace"
+[permissions.research.filesystem]
+"/var/lib/scholar/.codex" = "deny"
+"/var/lib/observatory" = "deny"
+"/root" = "deny"
+"/home" = "deny"
+[permissions.research.network]
+enabled = true

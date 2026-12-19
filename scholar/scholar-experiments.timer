@@ -1,0 +1,7 @@
+[Unit]
+Description=Schedule scholar-experiments
+PartOf=scholar.target
+[Timer]
+OnCalendar=*-*-* *:*:02 UTC
+AccuracySec=1s
+Persistent=false

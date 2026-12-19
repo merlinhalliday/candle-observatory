@@ -1,0 +1,9 @@
+[Unit]
+Description=Bounded research workspace
+[Mount]
+What=/var/lib/scholar-work.img
+Where=/var/lib/scholar/work
+Type=ext4
+Options=loop,nodev,nosuid,noatime
+[Install]
+WantedBy=multi-user.target

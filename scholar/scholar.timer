@@ -1,0 +1,7 @@
+[Unit]
+Description=Schedule scholar
+PartOf=scholar.target
+[Timer]
+OnCalendar=*-*-* 04:15:00 UTC
+AccuracySec=1s
+Persistent=true

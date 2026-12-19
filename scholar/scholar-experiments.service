@@ -1,0 +1,30 @@
+[Unit]
+Description=Observatory independent observations
+After=network-online.target var-lib-scholar-work.mount
+PartOf=scholar.target
+RequiresMountsFor=/var/lib/scholar/work
+
+[Service]
+Type=oneshot
+User=scholar
+Slice=scholar.slice
+WorkingDirectory=/var/lib/scholar/work/lab
+Environment=HOME=/var/lib/scholar
+Environment=PATH=/opt/scholar/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+InaccessiblePaths=/var/lib/scholar/.codex
+ExecStart=/opt/observatory/env/bin/python -I -B /opt/scholar/worker.py
+TimeoutStartSec=53s
+TimeoutStopSec=5
+KillMode=control-group
+Nice=12
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/scholar/work
+InaccessiblePaths=-/run/docker.sock -/run/jenkins -/var/lib/jenkins -/run/dbus -/var/run/postgresql
+IPAddressDeny=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7
+IPAddressAllow=127.0.0.53/32
