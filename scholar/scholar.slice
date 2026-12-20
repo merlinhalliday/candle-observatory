@@ -1,6 +1,6 @@
 [Unit]
 Description=Bounded research resources
 [Slice]
-CPUQuota=200%
-MemoryMax=3G
+CPUWeight=10
+MemoryMax=5G
 TasksMax=192
