@@ -21,12 +21,25 @@ ERRORS = (requests.RequestException, KeyError, TypeError, ValueError, IndexError
 
 class Feed(requests.Session):
     last = 0
+    ages = None
 
     def get(self, *args, **kwargs):
         time.sleep(max(0,self.last+0.51-time.monotonic()))
         self.last = time.monotonic()
         kwargs["timeout"] = 4
-        return super().get(*args,**kwargs)
+        trades = args[0]==DATA+"/trades"
+        if trades:
+            kwargs["params"] = dict(kwargs["params"],limit=500)
+        self.sent = time.time()
+        response = super().get(*args,**kwargs)
+        self.received = time.time()
+        if trades and response.ok:
+            age = response.headers.get("Age")
+            self.ages.append(int(age) if age is not None else None)
+            page = {k:response.headers.get(k) for k in ("Date","X-Cache","Cache-Control")}
+            page.update(sent=self.sent,received=self.received)
+            self.pages.append(page)
+        return response
 
     def read(self, url, **params):
         response = self.get(url,params=params)
@@ -49,13 +62,13 @@ def register(db, path, now):
     period = spec["period"]
     if not (60<=period<=DAY and period%60==0 and 0<=spec["phase"]<period
             and spec["phase"]%60==0 and 0<=spec["offset"]<period
-            and spec["offset"]%60==0 and 1<=spec["days"]<=90
+            and spec["offset"]%60==0 and 1<=spec["days"]
             and 1<=spec["delay"]<=15 and 1<=spec["shares"]<=100):
         raise ValueError("Timing or size")
     if not re.fullmatch(r"[a-z0-9-]+\{start\}",spec["slug"]):
         raise ValueError("slug")
     accounts = spec["accounts"]
-    if not isinstance(accounts,list) or not 1<=len(accounts)<=20 or not all(
+    if not isinstance(accounts,list) or not 1<=len(accounts)<=100 or not all(
             re.fullmatch("[a-f0-9]{16}",a) for a in accounts):
         raise ValueError("accounts")
     # Start at the next opening. Never replace an earlier definition.
@@ -89,12 +102,16 @@ def capture(feed, spec, start, cutoff, data):
     if int(datetime.fromisoformat(market["endDate"]).timestamp())!=start+spec["period"]:
         return "wrong end"
     condition = market["conditionId"]
-    feed.ages = []
+    data["reader"] = 2
+    feed.ages,feed.pages = [],[]
     net = observe(activity(feed,condition),spec["accounts"],cutoff)
     seen = time.time()
-    data.update(condition=condition,seen=seen,net=net,cache_age=feed.ages)
-    if any(age>15 for age in feed.ages):
+    data.update(condition=condition,seen=seen,net=net,cache_age=feed.ages,pages=feed.pages)
+    if any(age>15 for age in feed.ages if age is not None):
         return "cached feed"
+    if not feed.ages or any(age is None and "miss" not in (page["X-Cache"] or "").lower()
+                             for age,page in zip(feed.ages,feed.pages)):
+        return "unknown freshness"
     if seen>cutoff+15:
         return "late"
     if not net:
@@ -103,7 +120,8 @@ def capture(feed, spec, start, cutoff, data):
     if not data["fees"]:
         return "unknown fees"
     tokens = dict(zip(json.loads(market["outcomes"]),json.loads(market["clobTokenIds"]),strict=True))
-    time.sleep(spec["delay"])
+    data["entry_due"] = seen+spec["delay"]
+    data["timing"] = {}
     for phase in ("initial","entry"):
         if phase=="entry":
             time.sleep(max(0,seen+spec["delay"]-time.time()))
@@ -111,6 +129,8 @@ def capture(feed, spec, start, cutoff, data):
         for side in ("Up","Down"):
             token = tokens[side]
             target[side] = price(feed.read(BOOK,token_id=token),token,condition,spec["shares"])
+            data["timing"][phase+"_"+side] = dict(sent=feed.sent,received=feed.received,
+                before_entry=target[side]["book_ts"]<data["entry_due"])
     data["quoted"] = time.time()
     if data["quoted"]>=min(start+spec["period"],cutoff+40):
         return "late quote"
@@ -140,7 +160,7 @@ def run():
     minute = now//60*60
     active = db.execute("SELECT count(*) FROM studies WHERE until>?",(now,)).fetchone()[0]
     for path in sorted((ROOT/"lab/experiments").glob("*.json")):
-        if active>=10:
+        if active>=30:
             break
         if db.execute("SELECT 1 FROM studies WHERE id=?",(path.stem,)).fetchone():
             continue

@@ -1,0 +1,7 @@
+[Unit]
+Description=Research review
+PartOf=scholar.target
+[Timer]
+OnCalendar=Sun *-*-* 16:15:00 UTC
+Persistent=false
+AccuracySec=5s

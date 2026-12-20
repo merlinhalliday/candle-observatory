@@ -14,7 +14,7 @@ Environment=PATH=/opt/scholar/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PYTHONDONTWRITEBYTECODE=1
 BindReadOnlyPaths=/var/lib/observatory/study.sqlite:/opt/scholar/study.sqlite
 ExecStart=/usr/bin/python3 -I -B /opt/scholar/run.py
-TimeoutStartSec=20min
+TimeoutStartSec=3h
 TimeoutStopSec=5
 KillMode=control-group
 Nice=12

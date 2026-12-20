@@ -1,0 +1,39 @@
+[Unit]
+Description=Observatory private programs
+After=network-online.target var-lib-scholar-work.mount
+PartOf=scholar.target
+RequiresMountsFor=/var/lib/scholar/work
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=60
+User=scholar-job
+Slice=scholar.slice
+WorkingDirectory=/var/lib/scholar/work/lab/job-data
+Environment=HOME=/var/lib/scholar/work/lab/job-data
+Environment=PATH=/opt/scholar/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+InaccessiblePaths=/var/lib/scholar/.codex /var/lib/scholar/work/records
+ExecStart=/usr/bin/python3 -I -B -u /opt/scholar/jobs.py
+TimeoutStartSec=53s
+TimeoutStopSec=5
+KillMode=control-group
+Nice=12
+UMask=0027
+MemoryMax=1G
+CPUQuota=100%
+LogRateLimitIntervalSec=1min
+LogRateLimitBurst=60
+PrivateDevices=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/scholar/work/lab/job-data
+InaccessiblePaths=-/run/docker.sock -/run/jenkins -/var/lib/jenkins -/run/dbus -/var/run/postgresql
+IPAddressDeny=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7
+IPAddressAllow=127.0.0.53/32

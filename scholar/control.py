@@ -19,9 +19,10 @@ def show(path):
 
 def download():
     paths = list(RECORDS.glob("*.md")) + list((RECORDS/"plans").glob("*.md")) + list(LAB.glob("*.md"))
-    for p in (LAB/"experiments").rglob("*"):
-        if p.suffix in (".py",".md",".json",".sql",".toml",".txt",".R"):
-            paths.append(p)
+    for folder in ("experiments","jobs"):
+        for p in (LAB/folder).rglob("*"):
+            if p.suffix in (".py",".md",".json",".sql",".toml",".txt",".R"):
+                paths.append(p)
     partial = RECORDS/"download.partial"
     with ZipFile(partial,"w",compression=ZIP_DEFLATED) as z:
         for p in paths:
@@ -47,7 +48,19 @@ def experiments():
 
 if __name__=="__main__":
     action = sys.argv[1]
-    if action=="latest":
+    if action=="usage":
+        path = RECORDS/"usage.jsonl"
+        if path.exists():
+            for line in path.read_text().splitlines()[-20:]:
+                print(line)
+        else:
+            print("No token counts yet")
+    elif action=="jobs":
+        for kind in ("jobs","followups"):
+            print(kind)
+            for p in sorted((LAB/kind).glob("*.json")):
+                print(ascii(p.stem))
+    elif action=="latest":
         show(max(RECORDS.glob("*.md"),default=None))
     elif action=="findings":
         show(LAB/"DISCOVERIES.md")

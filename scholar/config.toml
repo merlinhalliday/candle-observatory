@@ -1,7 +1,8 @@
 approval_policy = "never"
 default_permissions = "research"
 model = "gpt-6.3-astra"
-model_reasoning_effort = "medium"
+model_reasoning_effort = "high"
+model_context_window = 872000
 web_search = "live"
 [permissions.research]
 extends = ":workspace"

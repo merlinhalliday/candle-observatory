@@ -1,5 +1,5 @@
 [Unit]
 Description=Independent Observatory research
-Wants=scholar.timer scholar-experiments.timer
+Wants=scholar-jobs.service scholar-review.timer scholar-followup.timer scholar.timer scholar-experiments.timer
 [Install]
 WantedBy=multi-user.target

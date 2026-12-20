@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('status','start','stop','run','latest','findings','experiments','download','logs','login')]
+    [ValidateSet('status','start','stop','run','latest','findings','experiments','download','logs','login','usage','jobs','review')]
     [string]$Action = 'status'
 )
 $ErrorActionPreference = 'Stop'
@@ -10,11 +10,12 @@ if ($Action -eq 'login') {
     exit $LASTEXITCODE
 }
 $command = switch ($Action) {
-    'start' { 'systemctl enable --now scholar.target && systemctl list-timers scholar.timer scholar-experiments.timer --no-pager' }
-    'stop' { 'systemctl disable --now scholar.target && systemctl stop scholar.timer scholar-experiments.timer scholar.service scholar-experiments.service' }
+    'start' { 'systemctl enable --now scholar.target && systemctl list-timers scholar.timer scholar-review.timer scholar-followup.timer scholar-experiments.timer --no-pager' }
+    'stop' { 'systemctl disable --now scholar.target && systemctl stop scholar.timer scholar-review.timer scholar-followup.timer scholar-experiments.timer scholar.service scholar-experiments.service scholar-jobs.service scholar-followup.service scholar-review.service' }
+    'review' { 'systemctl is-active --quiet scholar.target && systemctl start --no-block scholar-review.service' }
     'run' { 'systemctl is-active --quiet scholar.target && systemctl start --no-block scholar.service && echo "Investigation requested. Check status or logs."' }
-    'status' { 'systemctl show scholar.target scholar.service scholar-experiments.service -p Id -p ActiveState -p SubState -p Result -p MemoryCurrent --no-pager; systemctl list-timers scholar.timer scholar-experiments.timer --no-pager; df -h /var/lib/scholar/work; runuser -u scholar -- /usr/local/bin/codex login status 2>&1' }
-    'logs' { 'journalctl -u scholar.service -n 25 --no-pager; journalctl -u scholar-experiments.service -n 6 --no-pager' }
+    'status' { 'systemctl show scholar.target scholar.service scholar-experiments.service scholar-jobs.service scholar-followup.service scholar-review.service -p Id -p ActiveState -p SubState -p Result -p MemoryCurrent --no-pager; systemctl list-timers scholar.timer scholar-review.timer scholar-followup.timer scholar-experiments.timer --no-pager; df -h /var/lib/scholar/work; runuser -u scholar -- /usr/local/bin/codex login status 2>&1' }
+    'logs' { 'journalctl -u scholar.service -u scholar-followup.service -u scholar-review.service -n 25 --no-pager; journalctl -u scholar-experiments.service -u scholar-jobs.service -n 6 --no-pager' }
     default { "runuser -u scholar -- /usr/bin/python3 -I -B /opt/scholar/control.py $Action" }
 }
 & ssh.exe @options merlin $command

@@ -1,0 +1,7 @@
+[Unit]
+Description=Research followup
+PartOf=scholar.target
+[Timer]
+OnCalendar=*-*-* *:00/5:20 UTC
+Persistent=false
+AccuracySec=5s
