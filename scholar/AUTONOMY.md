@@ -2,6 +2,16 @@
 
 The daily 04:15 UTC research session continues the named research thread. Keep durable notes regardless of thread length. On Sunday at 16:15 UTC a fresh reviewer independently challenges the evidence. Each session has up to three hours. Conserve shared account allowance when further compute cannot change the next decision.
 
+## Daily discovery tool
+
+From the research lab run `./venv/bin/python -B /opt/scholar/discovery.py`. It prints private JSON and opens the study read-only. Save a dated snapshot under datasets/ once per new shortlist cutoff, using exclusive creation. Do not overwrite a previous vintage. If the shortlist is empty, stale or unchanged, flag this and check the research timer before drawing conclusions about inactivity. Reviews use saved snapshots.
+
+The daily upstream screen ranks account/checkpoint combinations over 14 days and retains at most 100. It already selects on historical outcomes. This tool describes those same selected combinations, including a flag for membership in any benchmark trial. Check the separate lab ledgers too. Multiple rows per account are related. A profile with zero usable windows has no rate fields. Check last_open (Unix seconds), active days, asset counts and the largest day's share of windows before spending a study slot.
+
+For each non-flat position the tool compares the settled outcome with the same checkpoint's archived minute mark. Each simultaneous asset gets an equal vote within its opening, each opening within its UTC day, then each active day has equal weight. gross_mark_gap_c is 100 times hit minus selected-side mark, averaged that way. without_best_day_c drops the best daily gap. Ties are separate from opposing the favourite. Missing and extreme mark counts refer to asset calls. The diagnostic includes interior prices outside the upstream screen's 10–90 cent band.
+
+These are gross historical diagnostics. Marks may be stale, unavailable in real time or revised. The cutoff excludes later recorded outcomes but cannot reconstruct every data revision. Archive observations, top ranks and best-day checks cannot prove profitability. Only new prospective observations count toward validation.
+
 ## Request another investigation
 
 Write a uniquely named followups/*.json file in the lab when a specific question merits investigation before the next daily run. Use this shape.
