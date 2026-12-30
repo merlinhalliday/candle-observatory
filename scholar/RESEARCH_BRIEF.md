@@ -34,6 +34,12 @@ Train on the past and evaluate on later blocks, keeping each market together and
 
 Log predictions and skips as opportunities arise, before later quotes or outcomes are known. A model predicting the winner still needs to clear the cost of entry. Score accepted signals at the delayed obtainable price using the same depth, spread, fee, execution allowance, accuracy and net profitability requirements and both baselines above. Report coverage and net results per eligible opportunity as well as per simulated entry. Classification scores are diagnostics only. Retain the independent replication requirement.
 
+## Work across sessions
+
+You have a three-hour service limit, including setup and reporting. Check the supplied UTC schedule and current time before substantial tasks. Aim to finish with 20 minutes in reserve. Only one research session runs at a time. An overlapping daily run can be missed. Leave room for scheduled sessions when requesting follow-ups.
+
+At the start of every working session, check CURRENT_STATE.md and the progress and completion records of prior jobs. Prioritise analysis of newly ready data. Estimate time and storage from a small pilot. For hours-long downloads, large computations or work that may outlive the session, start a resumable supervised job early using the handoff procedure in /opt/scholar/AUTONOMY.md. Verify it made progress, record the next action, then continue other research or finish. Do not wait hours, depend on detached shell processes or use temporary storage for a handoff. A review only inspects existing work.
+
 ## Daily routine
 
 1. Read CURRENT_STATE.md and the most recent completed report in ../records. Read the relevant notes, hypotheses and scripts. Check the data freshness and health of active experiments before interpreting results.

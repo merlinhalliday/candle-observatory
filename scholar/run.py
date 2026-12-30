@@ -1,5 +1,5 @@
 """One research turn, with durable project threads and independent reviews."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -107,6 +107,20 @@ def invoke(prompt, pending, previous):
     return result,thread,usage
 
 
+def schedule(now):
+    daily = now.replace(hour=4, minute=15, second=0, microsecond=0)
+    if daily <= now:
+        daily += timedelta(days=1)
+    # Leave time for the final report and cleanup before systemd stops the unit.
+    finish = now + timedelta(hours=2, minutes=40)
+    jobs = sorted(p.stem for p in (LAB/"jobs").glob("*.json")
+                  if re.fullmatch("[a-z0-9_-]{1,48}", p.stem))
+    return (f"Session start {now.isoformat()}. Finish by {finish.isoformat()} "
+            f"(three-hour service limit). Next scheduled daily start {daily.isoformat()}. "
+            f"Declared jobs (verify progress): {', '.join(jobs) or 'none'}. "
+            "Use supervised jobs for lengthy work. Check prior handoffs before starting new work.")
+
+
 def run(mode="daily"):
     now = datetime.now(timezone.utc)
     if shutil.disk_usage("/").free<10*1024**3 or shutil.disk_usage(ROOT).free<512*1024**2:
@@ -152,7 +166,7 @@ def run(mode="daily"):
     else:
         space += " | WARNING training scratch unavailable"
     print(space, flush=True)
-    prompt = f"{brief}\n\nStorage: {space}\nUTC {now.isoformat()}. Mode {mode}. Thread {topic}. {task}"
+    prompt = f"{brief}\n\nStorage: {space}\n{schedule(now)}\nMode {mode}. Thread {topic}. {task}"
     try:
         result,thread,usage = invoke(prompt,pending,previous.get("id"))
     finally:

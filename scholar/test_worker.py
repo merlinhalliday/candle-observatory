@@ -82,6 +82,20 @@ def test_cached_feeds_cannot_be_scored(monkeypatch):
     assert worker.capture(feed,definition(),960,1080,{"slug":"example-960"})=="cached feed"
 
 
+def test_schedule_and_jobs(tmp_path,monkeypatch):
+    from scholar import run as harness
+
+    monkeypatch.setattr(harness, "LAB", tmp_path)
+    (tmp_path/"jobs").mkdir()
+    (tmp_path/"jobs/history.json").touch()
+    start = datetime(2026,12,31,4,15,tzinfo=timezone.utc)
+    prompt = harness.schedule(start)
+    assert "2026-12-31T06:55:00+00:00" in prompt
+    assert "2027-01-01T04:15:00+00:00" in prompt
+    assert "history" in prompt
+    assert "2026-12-31T04:15:00+00:00" in harness.schedule(start.replace(hour=0))
+
+
 def test_published_report_and_preserved_plan(tmp_path,monkeypatch):
     from scholar import run as harness
 
