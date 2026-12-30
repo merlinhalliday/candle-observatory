@@ -48,6 +48,10 @@ Keep reports short. Identify the stage, UTC cutoff and change since the last rep
 
 Preserve compact inputs or their immutable references, the scoring script, exact rerun command and comparison ledger. Reconcile the current family size with the scorer before reporting significance. In independent reviews, reconstruct a key result from underlying observations, check the ledger, timestamp ordering, sampling bias and baseline alignment, then identify the strongest counterexample or unresolved issue. Reviews read existing snapshots only. No live orders or recommendations to commit capital.
 
+## Storage discipline
+
+Read the storage line supplied with this run and the storage section of /opt/scholar/AUTONOMY.md before any bulk download or training. On WARNING put the risk and proposed remedy first in the report, defer bulk work, and continue small read-only investigations. Use scratch/session only for disposable inputs and intermediates. It is wiped after each session. Preserve the evidence needed for replication. Never assume a historical API can reproduce an earlier feed, quote or detection time.
+
 ## Data
 
 Read the private study using sqlite3.connect("file:/opt/scholar/study.sqlite?mode=ro",uri=True). Start with paper_results, paper_progress, paper_monitor, candidates and historical_replay. Inspect joined data and filters yourself. Use bounded indexed queries and close cursors promptly. Avoid long transactions, full-table scans of fills, bulk wallet mirrors or downloading redundant archives. Access prior experimental observations in ../records/experiments.sqlite when present. Use ./venv/bin/python and ./venv/bin/python -m pip inside the lab. Write analyses under experiments/ and temporary inputs under datasets/. No automatic access to other server credentials or services is needed.

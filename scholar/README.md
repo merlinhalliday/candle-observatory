@@ -45,3 +45,11 @@ Deployment uses Ubuntu 24.04, Python 3.12, systemd, the existing Observatory ins
 - Run `python -m pytest -q` from the repository root before deployment. After changes, reload systemd and verify the timers, findings, report export and stop controls.
 
 Reports, wallet mappings, state, credentials and experimental data stay off GitHub. The research scripts are not a trading client.
+
+## Training storage
+
+Install `var-lib-scholar-work-lab-scratch.mount` alongside the work mount. On a new host only, preallocate a private 4 GiB /var/lib/scholar-scratch.img with fallocate and format the new image as ext4 with nodiscard. Never format an existing image. Enable and start the unit, verify the mount point, then give scholar ownership of the mounted root with mode 0700. The harness cleans only the session subdirectory while holding its exclusive turn lock. The ordinary lab remains usable when this mount is unavailable.
+
+Use `Research.cmd status` for current disk figures and `Research.cmd latest` for the most recent session's forecast. The harness keeps up to eight days of readings in records/capacity.json. Thresholds and retention guidance are in AUTONOMY.md. If the shared host is shrinking, inspect the main study and unrelated services too. SQLite may reuse freed pages without reducing its file size. Plan expansion or a tested migration before the 10 GiB host stop threshold.
+
+Retired before-*.sqlite migration snapshots in /var/lib/observatory are archived individually with zstd and SHA-256 sidecars. To recover, copy an archive and its sidecar into an empty private directory with adequate space. Run `zstd -d before-net.sqlite.zst` then `sha256sum -c before-net.sqlite.sha256` using the corresponding basename. Inspect the restored copy offline. Never replace the live study with a migration snapshot.

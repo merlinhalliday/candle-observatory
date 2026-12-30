@@ -1,0 +1,12 @@
+[Unit]
+Description=Disposable training space isolated from Observatory evidence
+RequiresMountsFor=/var/lib/scholar/work
+
+[Mount]
+What=/var/lib/scholar-scratch.img
+Where=/var/lib/scholar/work/lab/scratch
+Type=ext4
+Options=loop,nodev,nosuid,noatime
+
+[Install]
+WantedBy=multi-user.target

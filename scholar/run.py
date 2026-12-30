@@ -1,6 +1,7 @@
 """One research turn, with durable project threads and independent reviews."""
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +13,51 @@ LAB = ROOT / "lab"
 RECORDS = ROOT / "records"
 CODEX = "/usr/local/bin/codex"
 MODEL = "gpt-6.3-astra"
+GIB = 1024**3
+
+
+def capacity(now):
+    """Measure free space, including non-research growth on the shared host."""
+    path = RECORDS/"capacity.json"
+    samples = json.loads(path.read_text()) if path.exists() else []
+    samples = [s for s in samples if 0 < now-s["time"] <= 8*86400]
+    sample = {"time": now}
+    lines = []
+    for name, folder, warning, reserve in [("host", "/", 25, 10), ("lab", ROOT, 3, 0.5)]:
+        free = shutil.disk_usage(folder).free / GIB
+        sample[name] = free
+        line = f"{name} {free:.2f} GiB free"
+        warn = free < warning
+        if samples and now-samples[0]["time"] >= 3*86400:
+            days = (now-samples[0]["time"]) / 86400
+            growth = (samples[0][name]-free) / days
+            if growth > 0:
+                left = max(0, free-reserve)/growth
+                line += f", ~{left:.0f} days to reserve at recent net growth"
+                warn |= left < 30
+        if hasattr(os, "statvfs"):
+            info = os.statvfs(folder)
+            if info.f_files and info.f_favail < info.f_files/5:
+                line += ", low free inodes"
+                warn = True
+        lines.append(("WARNING " if warn else "") + line)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(samples + [sample]))
+    tmp.replace(path)
+    return " | ".join(lines)
+
+
+def clear_training(folder):
+    # Only this fixed directory on a separate filesystem is disposable.
+    if folder.is_symlink() or not folder.is_mount():
+        return False
+    session = folder/"session"
+    if session.is_symlink():
+        return False
+    if session.exists():
+        shutil.rmtree(session)
+    session.mkdir(mode=0o700)
+    return True
 
 
 def read_request(now):
@@ -91,8 +137,30 @@ def run(mode="daily"):
     threads = json.loads(state.read_text()) if state.exists() else {}
     previous = threads.get(topic,{})
     brief = Path(__file__).with_name("RESEARCH_BRIEF.md").read_text()
-    prompt = f"{brief}\n\nUTC {now.isoformat()}. Mode {mode}. Thread {topic}. {task}"
-    result,thread,usage = invoke(prompt,pending,previous.get("id"))
+    space = capacity(now.timestamp())
+    scratch = LAB/"scratch"
+    try:
+        ready = clear_training(scratch)
+    except OSError as error:
+        print("Scratch unavailable", error)
+        ready = False
+    if ready:
+        free = shutil.disk_usage(scratch).free/GIB
+        space += f" | disposable scratch/session {free:.2f} GiB free"
+        os.environ["PIP_NO_CACHE_DIR"] = "1"
+        os.environ["JOBLIB_TEMP_FOLDER"] = str(scratch/"session")
+    else:
+        space += " | WARNING training scratch unavailable"
+    print(space, flush=True)
+    prompt = f"{brief}\n\nStorage: {space}\nUTC {now.isoformat()}. Mode {mode}. Thread {topic}. {task}"
+    try:
+        result,thread,usage = invoke(prompt,pending,previous.get("id"))
+    finally:
+        if ready:
+            try:
+                clear_training(scratch)
+            except OSError as error:
+                print("Retry scratch cleanup next session", error)
     # The CLI returns cumulative counters on resume.
     base = previous.get("usage",{}) if thread==previous.get("id") else {}
     delta = {k:v-base.get(k,0) for k,v in usage.items() if isinstance(v,int)}
@@ -101,6 +169,8 @@ def run(mode="daily"):
         print(json.dumps(dict(utc=now.isoformat(),mode=mode,thread=topic,ok=ok,tokens=delta)),file=log)
     if not ok:
         raise SystemExit("Turn failed. Check login, model access and allowance. No automatic retry.")
+    with pending.open("a") as output:
+        output.write(f"\n\nStorage at start | {space}\n")
     if mode!="review":
         threads[topic] = dict(id=thread,usage=usage)
         tmp = state.with_suffix(".tmp")

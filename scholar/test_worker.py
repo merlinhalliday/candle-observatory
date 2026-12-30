@@ -95,6 +95,7 @@ def test_published_report_and_preserved_plan(tmp_path,monkeypatch):
     monkeypatch.setattr(harness.shutil,"disk_usage",lambda path: Mock(free=100*1024**3))
 
     def simulate(prompt,pending,previous):
+        assert "WARNING training scratch unavailable" in prompt
         pending.write_text("today's results")
         return 0,"id",{"input_tokens":120}
 
@@ -104,7 +105,8 @@ def test_published_report_and_preserved_plan(tmp_path,monkeypatch):
     assert json.loads((records/"usage.jsonl").read_text())["tokens"]["input_tokens"]==120
     (lab/"HYPOTHESES.md").write_text("later hypothesis")
     report, = records.glob("*.md")
-    assert report.read_text()=="today's results"
+    assert report.read_text().startswith("today's results\n\nStorage at start | ")
+    assert "WARNING training scratch unavailable" in report.read_text()
     assert (records/"plans"/report.name).read_text()=="first hypothesis"
 
 
